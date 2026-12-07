@@ -27,10 +27,6 @@ Open **Settings** on the phone page and turn on **Camera capturing mode**. The c
 
 Turn the switch off to use the existing staged-photo flow. The camera streams only while at least one app page has capturing mode open; it sends about two 320 × 240 JPEG frames per second. The live stream is not recorded.
 
-### Page check
-
-When a camera photo is staged, the app checks whether the A4 page is well enough in frame and shows **Photo OK** or **Retake photo** under the preview, with the detected page outline, corners and text area drawn on the photo (dashed corners are inferred from the A4 shape because they are outside the frame). The check is advisory: **Submit photo** always works. It uses OpenCV and runs on this PC. To compare it with your own labeled photos, put them in `.runtime/quality-bench/good/` and `bad/` and run `.\.venv\Scripts\python scripts\page_bench.py .runtime\quality-bench --overlay`.
-
 To use another phone instead of the XIAO, open **Settings → Camera source → Another phone's camera** on the viewing phone. Tap **Copy camera link** and open that link on the camera phone. Allow camera permission and keep its page open. The viewing phone shows a live preview up to 240 × 180 at about five frames per second, preserving the camera's aspect ratio. Slow connections skip preview frames rather than queue them. Tap **Capture photo** on either phone to save a high-resolution photo to the same gallery. The camera phone needs a secure HTTPS page (such as `manu.wiphk.com`); a LAN HTTP URL on a second phone cannot use browser camera access. Anyone with the hosted token link can access the camera page and gallery, so share that link only with your devices. Photos are still normalized to a maximum side of 2048 pixels on the PC.
 
 The camera phone page asks for a screen wake lock while visible. Tap **Dim screen & lock touch** to cover the display with black, request fullscreen, and prevent accidental taps inside the page; press and hold **Hold 2 seconds to unlock** to get the controls back. Android system navigation can still leave fullscreen. To limit accidental Home/Recents navigation, enable Android **App pinning** (also called **Screen pinning**) in phone settings and pin the browser while the camera page is open. Pinning keeps the browser app in view but does not disable its own Back navigation. The phone screen remains on and the camera continues to send frames. The browser cannot disable the phone's touchscreen at the operating-system level or guarantee camera access after the power button turns the screen off. If wake lock is unavailable, use the phone's screen-timeout setting and keep the camera page in the foreground.
@@ -49,6 +45,10 @@ For a USB signal and camera debug page on this PC, run `.\debug-camera.cmd` and 
 Only one response is active. New requests are rejected during generation or typing. Submitting another image while ready or paused replaces the previous answer. The first version checks the foreground window, so selecting a different textbox within the same window does not pause it. Newlines are sent as Enter and tabs as Tab: destination apps may submit a form or change focus. Prefer a multiline text editor for responses with these characters. Windows blocks input into some elevated or protected apps.
 
 The answer renderer is bundled locally with the page. After changing `deploy/answer-renderer.js` or its dependencies, run `npm install` and `npm run build:renderer` in `deploy/` before serving or deploying the page. The generated files live under `accessible_ai/web/vendor/`.
+
+### Page check
+
+When a camera photo is staged, the app checks whether the A4 page is well enough in frame and shows **Photo OK** or **Retake photo** under the preview, with the detected page outline, corners and text area drawn on the photo (dashed corners are inferred from the A4 shape because they are outside the frame). The check is advisory: **Submit photo** always works. It uses OpenCV and runs on this PC. To compare it with your own labeled photos, put them in `.runtime/quality-bench/good/` and `bad/` and run `.\.venv\Scripts\python scripts\page_bench.py .runtime\quality-bench --overlay`.
 
 ## Options
 
