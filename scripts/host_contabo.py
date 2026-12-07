@@ -12,10 +12,10 @@ import sys
 import time
 
 if __package__:
-    from .host_cloudflare import access_token, require_free_port, start_with_output, wait_for_app
+    from .host_cloudflare import APP_PAGE_MARKERS, access_token, require_free_port, start_with_output, wait_for_app
     from .processes import start_managed, stop
 else:
-    from host_cloudflare import access_token, require_free_port, start_with_output, wait_for_app
+    from host_cloudflare import APP_PAGE_MARKERS, access_token, require_free_port, start_with_output, wait_for_app
     from processes import start_managed, stop
 
 
@@ -39,7 +39,7 @@ def remote_app_ready():
          "curl", "--fail", "--silent", "--show-error", "--max-time", "4", REMOTE_URL],
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=12, check=False,
     )
-    return result.returncode == 0 and b"Accessible AI" in result.stdout
+    return result.returncode == 0 and any(marker in result.stdout for marker in APP_PAGE_MARKERS)
 
 
 def wait_for_remote(app, connector, timeout=30):

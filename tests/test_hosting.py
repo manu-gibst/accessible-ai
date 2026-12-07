@@ -58,6 +58,22 @@ class OriginHealthTests(unittest.TestCase):
             self.assertEqual(context.wrap_socket.call_args.kwargs["server_hostname"], "test-ready.trycloudflare.com")
             connection.request.assert_called_once_with("GET", "/", headers={"Host": "test-ready.trycloudflare.com"})
 
+    def test_clearlens_and_classic_home_pages_both_count_as_the_desktop_app(self):
+        for body in (b"<title>ClearLens AI</title>", b"<h1>A picture in.</h1>"):
+            with self.subTest(body=body):
+                response = MagicMock()
+                response.__enter__.return_value.status = 200
+                response.__enter__.return_value.read.return_value = body
+                with patch("urllib.request.urlopen", return_value=response):
+                    self.assertTrue(origin_healthy("http://127.0.0.1:8765"))
+
+    def test_an_unrelated_page_is_not_the_desktop_app(self):
+        response = MagicMock()
+        response.__enter__.return_value.status = 200
+        response.__enter__.return_value.read.return_value = b"<title>Something else</title>"
+        with patch("urllib.request.urlopen", return_value=response):
+            self.assertFalse(origin_healthy("http://127.0.0.1:8765"))
+
     def test_certificate_failures_do_not_trigger_dns_fallback(self):
         error = urllib.error.URLError(ssl.SSLCertVerificationError("invalid certificate"))
         with patch("urllib.request.urlopen", side_effect=error), patch("scripts.host_cloudflare.resolved_origin_response") as fallback:
