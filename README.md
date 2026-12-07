@@ -54,7 +54,7 @@ The app page at `/` is the ClearLens AI interface (`web-ui/`): a camera screen w
 - **All AI Chats** are the PC's gallery photos that were sent to AI. Opening one shows the photo and its answer; **Delete** removes it from the PC.
 - **Settings** manages the camera source (with the other-phone link), WhatsApp recipients, and the knowledge base (an upload replaces it).
 
-Some parts of the design have no backend yet and appear disabled with an "Unimplemented" badge: Image Reviewer, text-only chats, follow-up questions, one answer for several images, and removing a single knowledge document. List them with `grep -rn "UNIMPLEMENTED" web-ui`. The previous page remains at `/classic`.
+Some parts of the design have no backend yet and appear disabled with an "Unimplemented" badge: Image Reviewer, text-only chats, follow-up questions, and one answer for several images. The knowledge base is replace-all or clear-all by design. List them with `grep -rn "UNIMPLEMENTED" web-ui`. The previous page remains at `/classic`.
 
 To change the interface, edit `web-ui/` and run `npm ci && npm run build` there. The built files are committed under `accessible_ai/web/`, so running the app needs no Node.
 

@@ -387,7 +387,7 @@ export function SettingsView({
             </h2>
             <p className="mt-1 text-sm text-[#CBD5E1] sm:text-base">
               Upload TXT, Markdown, PDF, or DOCX files for AI to reference when answering photos.
-              Each upload replaces the current collection. The extracted text stays on the PC.
+              Each upload replaces the whole collection, and Clear removes all of it. The extracted text stays on the PC.
             </p>
           </div>
           <span className="font-[family-name:var(--font-mono)] text-xs text-[#94A3B8] tabular-nums">
@@ -484,23 +484,11 @@ export function SettingsView({
             {knowledge.documents.map((name) => (
               <li
                 key={name}
-                className="flex min-h-[56px] items-center justify-between gap-3 rounded-xl border border-[#2E3444] bg-[#0F1218] px-4 py-2"
+                className="flex min-h-[56px] items-center rounded-xl border border-[#2E3444] bg-[#0F1218] px-4 py-2"
               >
                 <p className="min-w-0 flex-1 truncate text-sm font-semibold text-[#F8FAFC] sm:text-base">
                   {name}
                 </p>
-
-                {/* UNIMPLEMENTED(kb-remove-single-doc): the PC can only replace or clear the whole
-                    knowledge base, not remove one document. */}
-                <button
-                  type="button"
-                  disabled
-                  title="Removing a single document is unimplemented. Use Clear Knowledge Base."
-                  aria-label={`Remove ${name} (unimplemented)`}
-                  className="flex min-h-[48px] min-w-[48px] items-center justify-center rounded-xl text-[#CBD5E1] opacity-40"
-                >
-                  <Trash2 className="h-5 w-5" aria-hidden="true" />
-                </button>
               </li>
             ))}
           </ul>
