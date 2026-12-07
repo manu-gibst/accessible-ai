@@ -32,6 +32,16 @@ class BenchTests(unittest.TestCase):
         cv2.imwrite(str(folder / "bad" / "nothing.png"), nowhere)
         return folder
 
+    def test_no_readable_photos_exit_nonzero(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(folder, ignore_errors=True))
+        (folder / "good").mkdir()
+        (folder / "bad").mkdir()
+        (folder / "good" / "broken.jpg").write_bytes(b"not an image")
+        status, text = self.run_bench(folder)
+        self.assertEqual(status, 1)
+        self.assertIn("no readable photos", text)
+
     def test_matching_labels_exit_zero_and_report_the_confusion_matrix(self):
         status, text = self.run_bench(self.make_folder())
         self.assertEqual(status, 0)

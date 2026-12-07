@@ -52,6 +52,14 @@ class DetectionTests(unittest.TestCase):
         quad = a4_quad((0.5, 0.78))
         self.assert_corners(quad, render_scene(quad, lines=38))
 
+    def test_a4_guess_reaches_at_least_as_far_as_the_seen_side_edges(self):
+        # Regression: with little text the short A4 guess (page seen landscape) was kept,
+        # putting the guessed bottom corners mid-page although the side edges run further.
+        quad = a4_quad((0.5, 0.78))
+        scene = render_scene(quad, lines=12)
+        self.assert_corners(quad, scene)
+        self.assertEqual(detect_page(scene).guessed, (False, False, True, True))
+
     def test_off_frame_corner_lies_where_the_seen_edges_meet(self):
         # Regression: the frame-border points where the edges leave the frame were merged
         # away, which put the out-of-view corner on the frame border instead.

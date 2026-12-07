@@ -1,4 +1,6 @@
 import dataclasses
+import importlib
+import importlib.util
 import json
 from pathlib import Path
 import sys
@@ -47,6 +49,10 @@ class VerdictTests(unittest.TestCase):
         result = check_page(render_scene(a4_quad((0.5, 0.78)), lines=12))
         self.assertTrue(result.ok)
         self.assertFalse(result.cut_text)
+        # The bottom pair is out of view (guessed from the A4 shape), not visible mid-page.
+        self.assertEqual(result.visible, (True, True, False, False))
+        self.assertTrue(result.inferred)
+        self.assertGreater(min(y for _, y in result.corners[2:]), 1.0)
 
     def test_text_cut_at_the_side_fails(self):
         # The right end of every long line is outside the frame.
@@ -89,6 +95,31 @@ class VerdictTests(unittest.TestCase):
         encoded = cv2.imencode(".png", scene)[1].tobytes()
         self.assertTrue(check_page_png(encoded).ok)
         self.assertEqual(check_page_png(b"not an image"), NOT_FOUND)
+
+    def test_small_png_is_not_decoded_below_the_working_width(self):
+        scene = render_scene(a4_quad((0.5, 0.45)), size=(800, 600))
+        encoded = cv2.imencode(".png", scene)[1].tobytes()
+        self.assertEqual(page_check.image_width(encoded), 800)
+        with mock.patch.object(page_check, "check_page", wraps=page_check.check_page) as spy:
+            check_page_png(encoded)
+        self.assertGreaterEqual(spy.call_args.args[0].shape[1], 576)
+        large = cv2.imencode(".jpg", render_scene(a4_quad((0.5, 0.45)), size=(1152, 2048)))[1].tobytes()
+        self.assertEqual(page_check.image_width(large), 1152)
+        self.assertEqual(page_check.decode_flag(1152), cv2.IMREAD_REDUCED_COLOR_2)
+        self.assertEqual(page_check.decode_flag(None), cv2.IMREAD_COLOR)
+
+    def test_import_without_opencv_disables_the_check(self):
+        # Import a fresh copy of the module with `import cv2` failing. A copy, not a reload
+        # in place: reloading would swap the PageCheck class under the other tests.
+        spec = importlib.util.spec_from_file_location(
+            "accessible_ai._page_check_without_cv2", page_check.__file__)
+        copy = importlib.util.module_from_spec(spec)
+        with mock.patch.dict(sys.modules, {"cv2": None}):  # None makes the import fail
+            spec.loader.exec_module(copy)
+        self.assertFalse(copy.AVAILABLE)
+        self.assertEqual(copy.check_page_png(b"anything"), copy.NOT_FOUND)
+        self.assertIs(sys.modules["cv2"], cv2)
+        self.assertTrue(page_check.AVAILABLE)
 
     def test_missing_opencv_disables_the_check_instead_of_crashing(self):
         with mock.patch.object(page_check, "AVAILABLE", False):

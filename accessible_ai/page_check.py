@@ -10,7 +10,7 @@ except ImportError:  # the app must still start without OpenCV
 AVAILABLE = cv2 is not None
 
 if AVAILABLE:
-    from .page_detect import BORDER_FRACTION, detect_page, ellipse_kernel
+    from .page_detect import BORDER_FRACTION, WORK_WIDTH, detect_page, ellipse_kernel
     from .page_geometry import (A4_LONG_MM, A4_SHORT_MM, PX_PER_MM, convex_intersection_area,
                                flat_dimensions, interior_angle, intersect, line_through,
                                rect_poly)
@@ -70,10 +70,10 @@ def _aspect_ok(corners, thr):
     return abs(ratio - target) <= thr.aspect_tolerance * target
 
 
-def _two_corner_ok(corners, visible, size, detection, thr):
+def _two_corner_ok(corners, measured, size, detection, thr):
     width, height = size
     unit = min(width, height)
-    i = next(k for k in range(4) if visible[k] and visible[(k + 1) % 4])
+    i = next(k for k in range(4) if measured[k] and measured[(k + 1) % 4])
     a, z = corners[i], corners[(i + 1) % 4]
     far_z, far_a = corners[(i + 2) % 4], corners[(i + 3) % 4]
     if np.linalg.norm(z - a) < thr.min_visible_edge * unit:
@@ -180,14 +180,19 @@ def check_page(frame, thr=THRESHOLDS):
     visible = tuple(_is_visible(c, width, height) for c in corners)
     scale = np.array([width, height], float)
     as_fractions = tuple((float(x), float(y)) for x, y in corners / scale)
-    adjacent = any(visible[i] and visible[(i + 1) % 4] for i in range(4))
+    # A guessed corner (A4 prior, parallelogram) is never a measured one, even if it lands
+    # inside the frame.
+    guessed = tuple(detection.guessed)
+    measured = tuple(v and not g for v, g in zip(visible, guessed))
+    adjacent = any(measured[i] and measured[(i + 1) % 4] for i in range(4))
     plausible = adjacent and _angles_ok(corners, thr)
-    # Four corners found (visible, or out of view where two seen page edges meet) are checked
-    # as a whole page; only corners placed by the A4 prior need the two-corner checks.
-    if plausible and (sum(visible) >= 3 or not detection.side_lengths):
+    # Four found corners (visible, or out of view where two seen page edges meet) are checked
+    # as a whole page; a far pair placed by the A4 prior needs the two-corner checks instead
+    # (its aspect ratio holds by construction).
+    if plausible and not detection.side_lengths:
         plausible = _aspect_ok(corners, thr)
     elif plausible:
-        plausible = _two_corner_ok(corners, visible, detection.size, detection, thr)
+        plausible = _two_corner_ok(corners, measured, detection.size, detection, thr)
     fraction, box = (0.0, None)
     ink = text_ink(detection.ink, corners)
     if plausible:
@@ -197,13 +202,40 @@ def check_page(frame, thr=THRESHOLDS):
                        if box is not None else None)
     return PageCheck(
         ok=bool(plausible and fraction >= thr.content_fraction and not cut),
-        corners=as_fractions, visible=visible, inferred=not all(visible),
+        corners=as_fractions, visible=visible, inferred=not all(measured),
         content_fraction=float(fraction), content_corners=content_corners, cut_text=bool(cut))
 
 
+def image_width(data):
+    """Pixel width from a PNG or JPEG header, or None when it cannot be read cheaply."""
+    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) >= 24:
+        return int.from_bytes(data[16:20], "big")
+    if data[:2] == b"\xff\xd8":
+        i = 2
+        while i + 9 <= len(data) and data[i] == 0xFF:
+            marker = data[i + 1]
+            if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+                return int.from_bytes(data[i + 7:i + 9], "big")
+            i += 2 + int.from_bytes(data[i + 2:i + 4], "big")
+    return None
+
+
+_REDUCED = ((8, "IMREAD_REDUCED_COLOR_8"), (4, "IMREAD_REDUCED_COLOR_4"),
+            (2, "IMREAD_REDUCED_COLOR_2"))
+
+
+def decode_flag(width):
+    """The cheapest decode that still leaves the image at least WORK_WIDTH wide."""
+    if width:
+        for factor, name in _REDUCED:
+            if width // factor >= WORK_WIDTH:
+                return getattr(cv2, name)
+    return cv2.IMREAD_COLOR
+
+
 def check_page_png(data):
-    """Decode PNG/JPEG bytes once, at reduced size, then check."""
+    """Decode PNG/JPEG bytes once, reduced as far as the working size allows, then check."""
     if not AVAILABLE:
         return NOT_FOUND
-    frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+    frame = cv2.imdecode(np.frombuffer(data, np.uint8), decode_flag(image_width(data)))
     return NOT_FOUND if frame is None else check_page(frame)

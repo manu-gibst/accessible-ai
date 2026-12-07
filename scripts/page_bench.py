@@ -75,6 +75,9 @@ def main(argv=None):
     print(f"labeled good {counts[('good', True)]:12} {counts[('good', False)]:16}")
     print(f"labeled bad  {counts[('bad', True)]:12} {counts[('bad', False)]:16}")
     print(f"{total - wrong}/{total} verdicts match their labels")
+    if total == 0:
+        print("no readable photos found")
+        return 1
     return 1 if wrong else 0
 
 

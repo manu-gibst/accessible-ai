@@ -23,6 +23,7 @@ SEED_SPACING = 16             # px between flood seeds (working size)
 FIT_TOLERANCE = 0.01          # outline points this close to an edge (fraction of width) are fitted
 FIT_TRIM_PX, FIT_TRIM = 10.0, 0.15  # edge ends left out of the fit: min(px, fraction of length)
 FIT_MIN_POINTS = 8            # fewer outline points: keep the hull edge as it is
+SIDE_SEEN_SLACK = 0.02        # an A4 guess may fall this short of a seen side edge (fraction of width)
 CORNER_SNAP = 0.03            # fitted corner may move this far from the hull vertex (fraction of width)
 A4_RATIO = 297.0 / 210.0
 
@@ -34,6 +35,7 @@ class Detection:
     region: np.ndarray           # uint8 page mask (working size)
     ink: np.ndarray              # uint8 ink mask (working size)
     size: tuple                  # (width, height) of the working image
+    guessed: tuple = (False,) * 4  # per corner: placed by the A4 prior or a parallelogram, not measured
 
 
 def _odd(value):
@@ -310,12 +312,14 @@ def detect_page(frame):
     chain = [found_corners[(start + k) % len(edges)] for k in range(length)]
     closed = length == len(edges)
     sides = ()
+    guesses = []
     if length >= 4:
         best = max(combinations(range(length), 4), key=lambda idx: cv2.contourArea(
             np.array([chain[j] for j in idx], np.float32)))
         corners = np.array([chain[j] for j in best])
     elif length == 3 and not closed:
-        corners = np.array([chain[0], chain[1], chain[2], chain[0] + chain[2] - chain[1]])
+        guesses = [chain[0] + chain[2] - chain[1]]
+        corners = np.array([chain[0], chain[1], chain[2], guesses[0]])
     elif length == 2 and not closed:
         a, z = chain
         # The page edges leaving the two corners, away from the edge between them.
@@ -329,12 +333,19 @@ def detect_page(frame):
         hull_body = cv2.convexHull(body.astype(np.float32))[:, 0, :]
         corners = None
         for ratio in (1.0 / A4_RATIO, A4_RATIO):
+            # The page reaches at least as far as its side edges are seen to run.
+            if edge * ratio < max(sides) - SIDE_SEEN_SLACK * width:
+                continue
             candidate = np.array([a, z, z + dir_z * edge * ratio, a + dir_a * edge * ratio])
             if _inside(order_corners(candidate), hull_body, 0.04 * width):
                 corners = candidate
                 break
         if corners is None:
-            corners = np.array([a, z, z + dir_z * edge * A4_RATIO, a + dir_a * edge * A4_RATIO])
+            reach = max(edge * A4_RATIO, max(sides))
+            corners = np.array([a, z, z + dir_z * reach, a + dir_a * reach])
+        guesses = [corners[2], corners[3]]
     else:
         return None
-    return Detection(order_corners(corners), sides, region, ink, (width, height))
+    corners = order_corners(corners)
+    guessed = tuple(any(np.allclose(c, g) for g in guesses) for c in corners)
+    return Detection(corners, sides, region, ink, (width, height), guessed)
