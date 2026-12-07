@@ -1,12 +1,13 @@
-"""Exercise a running hosted deployment; one successful run uses real Claude usage."""
+"""Exercise a running hosted deployment; one successful run uses real Codex usage."""
 
 import argparse
 from io import BytesIO
 import ipaddress
 import json
+import os
 import sys
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from PIL import Image, ImageDraw, ImageFont
 from playwright.sync_api import expect, sync_playwright
@@ -17,6 +18,7 @@ def main():
     parser.add_argument("--url", default="https://manu.wiphk.com/")
     parser.add_argument("--host-ip", help="Optional DNS override; certificate verification remains enabled")
     parser.add_argument("--timeout", type=float, default=120)
+    parser.add_argument("--token", help="Access token; defaults to ACCESSIBLE_AI_TOKEN")
     options = parser.parse_args()
     target = urlsplit(options.url)
     if target.scheme != "https" or not target.hostname or target.fragment or target.query:
@@ -27,6 +29,11 @@ def main():
     if options.host_ip:
         ipaddress.ip_address(options.host_ip)
         arguments.append(f"--host-resolver-rules=MAP {target.hostname} {options.host_ip}")
+    token = options.token or os.environ.get("ACCESSIBLE_AI_TOKEN", "")
+    page_url = options.url
+    if token:
+        separator = "&" if "?" in options.url else "?"
+        page_url = f"{options.url}{separator}token={quote(token)}"
     started = time.monotonic()
     try:
         with sync_playwright() as playwright:
@@ -62,7 +69,7 @@ def main():
                         statuses.append(message)
 
                 page.on("websocket", lambda websocket: websocket.on("framereceived", frame_received))
-                response = page.goto(options.url, timeout=25000)
+                response = page.goto(page_url, timeout=25000)
                 assert response is not None and response.status == 200, "HTTPS page must return 200"
                 assert response.headers.get("cache-control") == "no-store", "Missing no-store header"
                 assert response.headers.get("referrer-policy") == "no-referrer", "Missing referrer protection"
@@ -89,7 +96,7 @@ def main():
                 assert any(message.get("phase") == "ready" and message.get("response") == "TEST_OK"
                            for message in statuses), "No new ready response received"
                 expect(page.locator("#count")).to_have_text("0 / 7 characters typed")
-                print(f"PASS: synthetic camera input -> real Claude -> TEST_OK ({time.monotonic() - request_started:.1f}s)", flush=True)
+                print(f"PASS: synthetic camera input -> real Codex -> TEST_OK ({time.monotonic() - request_started:.1f}s)", flush=True)
                 page.evaluate("socket.close()")
                 expect(page.locator("#connection")).to_have_text("Disconnected")
                 expect(page.locator("#send")).to_be_disabled()

@@ -1,10 +1,13 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "accessible-ai-manu",
-  "main": "worker.mjs",
+  "main": "entry.mjs",
   "account_id": "060fa80aeddf600ba79e2448fe2c19c5",
   "compatibility_date": "2026-10-15",
   "workers_dev": false,
+  "vars": { "DESKTOP_ORIGIN": "https://manu-relay.wiphk.com", "OPENAI_MODEL": "gpt-5.4" },
+  "durable_objects": { "bindings": [{ "name": "FALLBACK", "class_name": "CloudFallback" }] },
+  "migrations": [{ "tag": "cloud-fallback-v1", "new_sqlite_classes": ["CloudFallback"] }],
   "routes": [{ "pattern": "manu.wiphk.com", "custom_domain": true }],
   "assets": {
     "directory": "../accessible_ai/web",

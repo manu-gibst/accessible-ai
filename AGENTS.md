@@ -2,13 +2,14 @@
 
 ## Purpose
 
-This Windows application turns a deliberate screen capture or phone upload into an answer typed into a selected desktop textbox. The normal pipeline is Claude Opus 5.5 → Codex GPT-6 Luna review → Codex GPT-6 Sol fallback. See `README.md` for setup and operation.
+This Windows application turns a deliberate screen capture or phone upload into an answer typed into a selected desktop textbox. The normal pipeline sends the image directly to Codex GPT-6 Sol, falling back to Claude Code (Opus 5.5, medium effort) if Codex fails for any reason other than a timeout. See `README.md` for setup and operation.
 
 ## Code map
 
 - `accessible_ai/__main__.py`: CLI options, startup, desktop integration, and provider selection.
-- `accessible_ai/pipeline.py`: model IDs, Codex CLI subprocess, review verdict, and fallback.
-- `accessible_ai/claude.py`: isolated Claude Code CLI invocation and image read.
+- `accessible_ai/pipeline.py`: model ID, Codex CLI subprocess, answer generation, and the Codex→Claude fallback.
+- `accessible_ai/knowledge.py`: uploaded document extraction and local retrieval.
+- `accessible_ai/claude.py`: Claude Code CLI adapter used as the fallback provider (read-only `Read` tool, temp directory).
 - `accessible_ai/server.py`: image normalization, WebSocket/HTTP service, and generation job.
 - `accessible_ai/state.py`: generation and typing state machine.
 - `accessible_ai/desktop.py`, `typing_worker.py`, `clipboard.py`, `indicator.py`: Windows hooks, output pacing, paste, and progress dot.
@@ -16,19 +17,31 @@ This Windows application turns a deliberate screen capture or phone upload into 
 - `scripts/host_cloudflare.py`, `scripts/processes.py`, `deploy/`: optional public hosting and Worker proxy.
 - `tests/`: unit, browser, proxy, hosted, and native Windows tests.
 
+## Wearable camera hardware
+
+A Seeed XIAO ESP32-S3 Sense wearable acts as another `/ws` client: on a button press it sends `{"type":"image","data":"<base64 JPEG>","prompt":""}`. The server stages that photo in memory for the browser's **Submit photo** button; only submission starts AI generation. The XIAO buzzes on the resulting status updates. It connects over plain `ws://` on a trusted LAN or `wss://` with `ACCESSIBLE_AI_TOKEN` when hosted. `wearable-camera-report.html` has the parts list, schematic and build stages.
+
+Project skills in `.claude/skills/` (load the relevant one before hardware or firmware work):
+
+- `wearable-camera-resources`: start here. Wiring, the firmware contract with this app, verified camera pins and settings, Wi-Fi failure reasons, power figures, and evaluations of external ESP32/electronics repos and tools.
+- `esp32-firmware-engineer`: ESP-IDF firmware engineering; for Arduino work, use its `references/` as checklists (power, USB console, panic triage). Third-party with no license, so it is gitignored and may be missing on other machines; reinstall with `npx skills add adamlipecz/esp32-firmware-engineer-skill --skill esp32-firmware-engineer`. Never commit it.
+- `esp32-debugging`: ESP32 crash, memory and peripheral triage (MIT, from laurigates/mcu-tinkering-lab). Its `just` commands belong to its source repo; use the Arduino IDE or `arduino-cli` instead.
+
+Firmware targets the Arduino IDE on Windows. Never commit Wi-Fi passwords or other device credentials.
+
 ## Development workflow
 
 1. Make focused changes with tests near the relevant module. Preserve the state machine and keyboard-hook safety behavior.
 2. Start with `python -m unittest tests.test_pipeline -v` for model-flow changes, then run `python -m unittest discover -s tests -v`.
 3. Run `python tests/e2e_browser.py` for phone-page or WebSocket changes, and `node --test deploy/worker.test.mjs` for Worker changes. Browser E2E uses `--demo` and spends no model usage.
-4. The normal app and `tests/e2e_hosted.py` make real model requests. Avoid them for routine tests; disclose when live-provider verification is needed.
+4. Requests to the normal app and `tests/e2e_hosted.py` make real model requests. Avoid them for routine tests; disclose when live-provider verification is needed.
 5. Do not start desktop-hook or native typing tests against the user's real applications. The native tests open disposable windows and can take focus.
 
 ## Safety and operations
 
 - Images and candidate answers contain user data. Do not log their bytes or text, persist them, or put them in test fixtures from real users. Temporary files must be removed after each request.
-- Never print, commit, or copy API tokens or CLI authentication files. Provider subprocesses should remain confined to temporary directories, and Codex should remain read-only.
-- The phone page and `/ws` have **no login or pairing**. Anyone who reaches the endpoint can submit an image and see the current answer. Do not describe it as authenticated or private.
+- Never print, commit, or copy API tokens or CLI authentication files. Provider subprocesses (Codex and the Claude fallback) should remain confined to temporary directories; Codex stays read-only and Claude only gets the `Read` tool.
+- Local mode has no login or pairing: anyone who can reach the endpoint can submit an image and see the current answer. Hosted mode requires the shared `ACCESSIBLE_AI_TOKEN`; the page URL needs `?token=…`. The static page itself is public. Do not describe local mode as authenticated or private.
 - Do not run `scripts/host_cloudflare.py` as a test: it can redeploy the live Worker at `manu.wiphk.com`. Use isolated demo/browser/Worker tests instead. Do not deploy or change DNS without explicit user direction.
-- Hosting depends on a locally running Windows app and a temporary Quick Tunnel; the static page being online does not mean the backend is available.
+- Hosting depends on a locally running Windows app and connector; the static page being online does not mean the backend is available.
 - Do not commit `.runtime/`, virtual environments, `node_modules/`, generated caches, credentials, or legacy handoff notes.

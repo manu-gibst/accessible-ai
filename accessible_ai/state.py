@@ -5,6 +5,7 @@ from threading import RLock
 @dataclass
 class ResponseState:
     text: str = ""
+    formatted_text: str = ""
     position: int = 0
     phase: str = "idle"
     message: str = "Upload a photo or dwell in the top-right corner."
@@ -23,7 +24,8 @@ class ResponseState:
         with self.lock:
             return {
                 "type": "status", "phase": self.phase, "message": self.message,
-                "response": self.text, "position": self.position, "total": len(self.text),
+                "response": self.text, "formatted_response": self.formatted_text,
+                "position": self.position, "total": len(self.text),
                 "request_id": self.request_id,
             }
 
@@ -32,17 +34,18 @@ class ResponseState:
             if self.phase in {"generating", "typing"}:
                 return False
             self.request_id += 1
-            self.text, self.position, self.target = "", 0, 0
-            self.phase, self.message = "generating", "Claude is reading your image…"
+            self.text, self.formatted_text, self.position, self.target = "", "", 0, 0
+            self.phase, self.message = "generating", "Reading your image…"
             self._refresh_keyboard_context()
             return True
 
-    def ready(self, text):
+    def ready(self, text, formatted=None):
         with self.lock:
             self.text = text.replace("\r\n", "\n").replace("\r", "\n")
+            self.formatted_text = formatted if formatted is not None else self.text
             self.position = 0
             self.phase = "ready" if self.text else "error"
-            self.message = "Select a textbox, then dwell in the bottom-left corner." if self.text else "Claude returned an empty response."
+            self.message = "Select a textbox, then dwell in the bottom-left corner." if self.text else "The AI returned an empty response."
             self._refresh_keyboard_context()
 
     def fail(self, message):

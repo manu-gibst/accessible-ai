@@ -8,7 +8,7 @@ import urllib.error
 import unittest
 from unittest.mock import MagicMock, Mock, patch
 
-from scripts.host_cloudflare import origin_healthy, probe_origin, start_with_output, stop, wait_for_connector
+from scripts.host_cloudflare import access_token, origin_healthy, probe_origin, start_with_output, stop, wait_for_connector
 
 
 class LauncherOutputTests(unittest.TestCase):
@@ -25,6 +25,22 @@ class LauncherOutputTests(unittest.TestCase):
             self.assertIn(public_line, output.getvalue())
         finally:
             stop(process)
+
+
+class AccessTokenTests(unittest.TestCase):
+    def test_missing_token_is_rejected(self):
+        with self.assertRaisesRegex(RuntimeError, "ACCESSIBLE_AI_TOKEN"):
+            access_token({})
+
+    def test_short_or_unsafe_token_is_rejected(self):
+        for value in ("short", "x" * 15, "bad token", "bad/token", "bad?token"):
+            with self.subTest(value=value):
+                with self.assertRaisesRegex(RuntimeError, "ACCESSIBLE_AI_TOKEN"):
+                    access_token({"ACCESSIBLE_AI_TOKEN": value})
+
+    def test_valid_token_is_returned(self):
+        value = "A" * 16 + "-_09"
+        self.assertEqual(access_token({"ACCESSIBLE_AI_TOKEN": value}), value)
 
 
 class OriginHealthTests(unittest.TestCase):

@@ -2,45 +2,61 @@
 
 A Windows app that turns a screenshot or phone photo into a reviewed AI response, then types it into your selected textbox at your pace.
 
-For contributors and coding agents, see [AGENTS.md](AGENTS.md). The app is local-first; the optional public phone page has **no access control**.
+For contributors and coding agents, see [AGENTS.md](AGENTS.md). The app is local-first; the optional public phone page requires a shared access token when hosted.
 
 ## Setup (PowerShell)
 
-Requires Windows 10/11, Python 3.11+, and installed, authenticated Claude Code and Codex CLIs. It uses those CLI logins and their model access; it does not require separate API integrations. Both providers' usage counts toward their respective accounts.
+Requires Windows 10/11, Python 3.11+, and an installed, authenticated Codex CLI. It uses your Codex CLI login and model access; it does not require a separate API integration. Requests count toward your Codex account. If Codex fails for any reason other than a timeout (for example, out of tokens), the request is retried once with Claude Code (`claude-opus-5-5`, medium effort), which needs an installed, signed-in `claude` CLI and counts toward your Claude plan. If Codex fails (for example, out of tokens), the app retries once with Claude Code (`claude-opus-5-5`, medium effort) using your `claude` login; Codex timeouts do not fall back.
+
+For a quick start, run `codex login` once, then start the server from this folder with `./run.cmd` (or `.\run.cmd` in PowerShell). The launcher creates `.venv` and installs the app on first use. Pass options through it, for example `.\run.cmd --demo --no-desktop`.
 
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\python -m pip install -e .
-claude auth login
 codex login
 .\.venv\Scripts\python -m accessible_ai
 ```
 
-Run from a normal terminal on your Windows desktop. The app prints its URLs. Use `127.0.0.1` on the computer; open the URL with your computer's LAN IP on your phone, on the same Wi-Fi. If Windows Firewall prompts, allow the app on your private network. Guest Wi-Fi isolation or a VPN can prevent phone access. There is no pairing or login: anyone who can reach the site can submit images and view responses while the desktop app is connected.
+Run from a normal terminal on your Windows desktop. The app prints its URLs. Use `127.0.0.1` on the computer; open the URL with your computer's LAN IP on your phone, on the same Wi-Fi. If Windows Firewall prompts, allow the app on your private network. Guest Wi-Fi isolation or a VPN can prevent phone access. In local mode there is no pairing or login: anyone who can reach the site can submit images and view responses while the desktop app is connected. When hosting, set `ACCESSIBLE_AI_TOKEN`; `/ws` rejects connections without it, and the page URL needs `?token=…`.
 
 ## Using it
+
+### Wearable camera capturing mode
+
+Open **Settings** on the phone page and turn on **Camera capturing mode**. The choice is saved in that browser on that device. The page fills the screen with a low-resolution live view from the connected XIAO. Press the XIAO button to capture a 2048 × 1536 photo. The **1 photo / 2 photos** button opens the gallery. Each photo starts **Pending**; tap **Like** to ask AI, watch **Processing** then **Done**, and open the photo to read its answer below the image. Closing the photo after the answer is available marks it **Finished**. **Remove** deletes its image, thumbnail, and answer from this PC. The gallery is shared by devices with the hosted access token and survives app restarts in `.runtime/photos/`.
+
+Turn the switch off to use the existing staged-photo flow. The camera streams only while at least one app page has capturing mode open; it sends about two 320 × 240 JPEG frames per second. The live stream is not recorded.
+
+To use another phone instead of the XIAO, open **Settings → Camera source → Another phone's camera** on the viewing phone. Tap **Copy camera link** and open that link on the camera phone. Allow camera permission and keep its page open. The viewing phone shows a live preview up to 240 × 180 at about five frames per second, preserving the camera's aspect ratio. Slow connections skip preview frames rather than queue them. Tap **Capture photo** on either phone to save a high-resolution photo to the same gallery. The camera phone needs a secure HTTPS page (such as `manu.wiphk.com`); a LAN HTTP URL on a second phone cannot use browser camera access. Anyone with the hosted token link can access the camera page and gallery, so share that link only with your devices. Photos are still normalized to a maximum side of 2048 pixels on the PC.
+
+The camera phone page asks for a screen wake lock while visible. Tap **Dim screen & lock touch** to cover the display with black, request fullscreen, and prevent accidental taps inside the page; press and hold **Hold 2 seconds to unlock** to get the controls back. Android system navigation can still leave fullscreen. To limit accidental Home/Recents navigation, enable Android **App pinning** (also called **Screen pinning**) in phone settings and pin the browser while the camera page is open. Pinning keeps the browser app in view but does not disable its own Back navigation. The phone screen remains on and the camera continues to send frames. The browser cannot disable the phone's touchscreen at the operating-system level or guarantee camera access after the power button turns the screen off. If wake lock is unavailable, use the phone's screen-timeout setting and keep the camera page in the foreground.
+
+For a USB signal and camera debug page on this PC, run `.\debug-camera.cmd` and open `http://127.0.0.1:8766/`. It reads D1, D3, and D0 signals over COM3 and shows a live preview from the local app server. It also has a camera-probe retry button. No model call is made by opening the page.
 
 1. **Screenshot:** hold the pointer within six pixels of the primary screen's **top-right corner** for 0.45 seconds. It captures that screen once and sends the image to the AI pipeline. Leave the corner before triggering again.
 2. **Phone:** open the website URL. Choose **Take a photo** or **Choose a picture**, optionally add instructions, and tap **Get answer**. Images and response updates travel through a WebSocket. The camera button uses the phone browser's file/camera picker and works without a live camera stream. Choose JPEG/PNG/WebP if your phone defaults to HEIC.
 3. A 7-pixel `#b70000` dot appears near the top-right of the laptop screen while the answer is generated and reviewed. It disappears when generation ends and hides during screenshots.
 4. Wait until the page shows the answer is ready. Click your destination textbox on the computer, then hold the pointer in the **bottom-left corner** for 0.45 seconds. Hovering preserves keyboard focus.
+   The page displays answers with headings, steps, lists, and typeset math when the model supplies Markdown. Desktop typing and Ctrl+V use a plain-text version without Markdown markers; complex LaTeX may still appear as readable source notation.
 5. Each fresh press of a letter, number, punctuation, Space, Backspace, Tab, or Enter queues the next response character instead of that physical key. Holding a key doesn't advance repeatedly. Shift alone doesn't advance. Unicode characters are supported. You can press quickly; queued characters are sent to the destination at a steady pace. **Ctrl+V pastes the entire remaining answer immediately**, replacing your clipboard contents with that text.
 6. **Escape pauses** and suppresses that Escape press. A navigation/function key or Ctrl/Alt/Windows shortcut other than Ctrl+V pauses and passes through normally. Revisit the bottom-left corner to resume. Changing the foreground window also pauses on the next typing key. After the final character, extra typing keys are ignored while the pointer remains in the bottom-left corner; move it away to resume normal typing. If it was already away, the pointer moves to the screen center as before.
 7. Press **Ctrl+C in the app's terminal** to stop it.
 
 Only one response is active. New requests are rejected during generation or typing. Submitting another image while ready or paused replaces the previous answer. The first version checks the foreground window, so selecting a different textbox within the same window does not pause it. Newlines are sent as Enter and tabs as Tab: destination apps may submit a form or change focus. Prefer a multiline text editor for responses with these characters. Windows blocks input into some elevated or protected apps.
 
+The answer renderer is bundled locally with the page. After changing `deploy/answer-renderer.js` or its dependencies, run `npm install` and `npm run build:renderer` in `deploy/` before serving or deploying the page. The generated files live under `accessible_ai/web/vendor/`.
+
 ## Options
 
 ```powershell
-# Select pipeline models and a longer corner dwell
-.\.venv\Scripts\python -m accessible_ai --model claude-opus-5-5 --review-model gpt-6-luna --fallback-model gpt-6-sol --dwell 0.7
+# Select a Codex model and a longer corner dwell
+.\.venv\Scripts\python -m accessible_ai --model gpt-6.1-sol --dwell 0.7
 
 # Custom default instructions, used for screenshots and phone uploads without instructions
 .\.venv\Scripts\python -m accessible_ai --prompt "Read the image and answer briefly in English."
 .\.venv\Scripts\python -m accessible_ai --prompt-file instructions.txt
 
-# Try the phone flow without calling Claude or installing keyboard hooks
+# Try the phone flow without calling Codex or installing keyboard hooks
 .\.venv\Scripts\python -m accessible_ai --demo --no-desktop
 
 # Restrict access to this computer
@@ -58,9 +74,9 @@ HTTP/WS is intended for a trusted local network. For encrypted traffic, provide 
 
 `desktop.py` installs a Windows low-level keyboard hook and monitors screen corners. It suppresses physical typing keys only while armed, ignores injected events, and queues response characters for a separate worker to send through Windows `SendInput` at a steady pace. It doesn't record physical key text. `indicator.py` displays a small, non-activating red dot during generation. `state.py` manages generation, ready, typing, pause, and completion states.
 
-`server.py` serves the phone page and an unauthenticated WebSocket on the same port. Images are limited to 10 MB and 25 megapixels, rotated according to EXIF, stripped of metadata, and resized to at most 2000 × 2000 before submission. Images are never captured automatically outside the corner trigger or explicit phone upload.
+`server.py` serves the phone page and an optionally token-protected WebSocket on the same port. Images are limited to 10 MB and 25 megapixels, rotated according to EXIF, stripped of metadata, and resized to at most 2048 pixels on either side before submission. Images are never captured automatically outside the corner trigger or explicit phone upload.
 
-`claude.py` launches `claude -p --output-format json` in a temporary directory, with only the `Read` tool and no MCP servers or hooks. `pipeline.py` asks Claude Opus 5.5 for an answer, asks Codex GPT-6 Luna to check that answer against the original image and instructions, then returns it only for an exact `GOOD` verdict. A `BAD`, ambiguous, or failed review triggers a fresh answer from Codex GPT-6 Sol. If Claude generation itself fails, Sol also answers directly. If fallback generation fails, the request reports an error rather than returning an unreviewed answer. Codex runs in read-only mode in its own temporary directory. Requests use existing CLI authentication and ephemeral sessions; temporary images are removed afterward. Images are sent to both providers. Their operational logs and retention policies may still apply. See [Claude's programmatic usage](https://code.claude.com/docs/en/headless) and [Codex non-interactive use](https://developers.openai.com/codex/non-interactive/).
+`pipeline.py` sends the image and instructions directly to Codex GPT-6 Sol by default. Codex runs in read-only mode in its own temporary directory with an ephemeral session; temporary images are removed afterward. Requests use your existing Codex CLI authentication. Codex's operational logs and retention policies may still apply. See [Codex non-interactive use](https://developers.openai.com/codex/non-interactive/).
 
 ## Checks
 
@@ -78,18 +94,49 @@ The browser E2E script starts and stops its own demo server and headless browser
 
 ## Hosting at manu.wiphk.com
 
-The phone page is deployed as the Cloudflare Worker `accessible-ai-manu`. Its static page can stay online when your PC is off. Image processing and typing require the desktop app and its connector to be running on the PC. The `/ws` Worker route forwards to that connector. It has no access control, so anyone who reaches `manu.wiphk.com` can use the connected desktop app and see its current answer.
+The phone page is deployed as the Cloudflare Worker `accessible-ai-manu`. The `/ws` Worker route normally forwards to the desktop connector. When the PC is offline and cloud fallback is configured, it uses the OpenAI API (`gpt-5.4`) for image answers. Cloud camera photos and answers exist only in the active cloud session's memory and are discarded when it ends or the service restarts. They are not saved to Cloudflare storage or synchronized with PC photos. Desktop typing and uploaded knowledge documents need the PC. Hosting requires `ACCESSIBLE_AI_TOKEN` (16–128 URL-safe characters); `/ws` rejects connections without it, and the hosted page URL needs `?token=…`.
 
-The available tokens were denied named Tunnel creation. This version therefore uses a temporary Cloudflare Quick Tunnel and refreshes the Worker's upstream when hosting starts. Quick Tunnels have changing addresses and no uptime guarantee; this is prototype hosting. A stable named Tunnel is the follow-up once an appropriate Tunnel Edit permission is available. R2 is not used.
+To enable cloud fallback, first rotate any API key that was shared in chat. From this repository, run `setup-cloud-fallback.cmd`. It prompts for the new OpenAI API key and the existing `ACCESSIBLE_AI_TOKEN`, then deploys the Worker. Both values are entered as Cloudflare secrets; they are not saved in source. Keep the `?token=…` URL private. When a phone switches to cloud, it stays there until you tap **Use PC again** in Settings. Open the updated camera link on the other phone so both phones use the same backend. OpenAI API usage is billed to the configured account.
+
+WhatsApp answer delivery uses the linked WhatsApp Web session from `C:\Users\nuras\hall17\.claude\skills\whatsapp`. In Settings on the hosted PC connection, enter up to five `+`-prefixed international numbers, one per line, and save. The PC stores only the numbers in `.runtime/whatsapp-recipients.json`; an empty list disables delivery. When AI finishes a gallery photo, each saved recipient receives that photo with a private link as its caption. The linked page displays the stored gallery photo and answer without another model request; it works only while the PC host is online. Removing the gallery photo revokes its link. Ordinary uploads and cloud-only answers do not send WhatsApp messages. The image and link are passed to the sender through standard input, not command-line arguments or app logs. Delivery runs in the background and reports sent or failed in Settings.
+
+The stable connection uses a dedicated HTTPS relay on Contabo. The PC opens an outbound reverse SSH connector to the relay, so the PC and XIAO can use different networks. The Worker now forwards `/ws` to `https://manu-relay.wiphk.com`; its public hostname remains `manu.wiphk.com` across PC restarts. The PC and connector must still be running for image processing. See [the deployment record](deploy/contabo/README.md).
+
+On this PC, run `.\manu.cmd` from the repository root. It uses the token saved in your Windows user environment, starts the `AccessibleAIHost` scheduled task, and checks the public WebSocket. The task keeps the app and connector running after the command returns. Use `.\run.cmd` only for the local server.
+
+To run the stable connector manually instead, load `ACCESSIBLE_AI_TOKEN` into the process environment and run:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\host_contabo.py --no-desktop --manual-camera-submit
+```
+
+For a demo without model calls or desktop hooks, add `--demo --no-desktop`. Keep the terminal open; Ctrl+C stops the local app and SSH connector. The Contabo launcher does not redeploy the Worker or change DNS.
+
+For live XIAO button, LED, motor, Wi-Fi, and WebSocket signals on this PC, run `.\.venv\Scripts\python.exe scripts\camera_wifi_dashboard.py --port COM3` and open `http://127.0.0.1:8766/`. Its LED and motor test buttons do not send photos or call the model. The page reports GPIO commands, not measured current through the breadboard. See [wireless camera diagnostics](firmware/camera_wifi_client/README.md#local-signal-monitor).
+
+For a removable cardboard cover around the current USB-powered breadboard and attached camera, use the [temporary USB enclosure guide](docs/temporary-usb-enclosure.md). It keeps the LiPo disconnected and places the power bank in a pocket.
+
+For the smaller sewn version **without the breadboard**, use the [soldered USB wearable guide](docs/soldered-usb-wearable.md). It lists every wire, the assembly order, and the checks before moving from PC USB to a power bank.
+
+### Knowledge base for camera answers
+
+Open the app page with your normal access token, select **Settings**, and upload documents or a folder. Supported formats are TXT, Markdown, PDF, and DOCX. The page sends documents in small pieces, with no fixed file-count or combined-upload-size cap; larger sets take longer to extract and use more PC memory and disk space. Uploading replaces the current knowledge base only after all files succeed; **Clear knowledge base** deletes it. The app stores extracted text only in `.runtime/knowledge.json` on this PC, so it remains available after restarting the app. The file is ignored by Git. Anyone with the hosted access token can replace or clear this shared knowledge base.
+
+When the extracted text is small, the model receives all of it with the image. For larger collections, the model first reads the image to form a search query; the app selects matching excerpts and sends those with the image for the final answer. Larger collections therefore use two model calls and can take longer. Scanned PDFs without selectable text need OCR before upload. Hosted uploads pass through Cloudflare and Contabo to this PC; this app does not configure storage on either relay.
+
+Press the XIAO's physical button to capture a photo. The app holds that photo in memory and shows it under **Camera photo**, even if you open the token-protected page after capture. You can take another photo while AI works on the previous one; the newest pending photo replaces the previous pending photo. Each successful send gives one short buzz. The earlier answer and ready buzz still arrive. Check the new preview or **Open full-size photo**, then press **Submit photo** after the current answer is ready to start the next AI request. **Discard photo** clears the pending photo; the firmware signals discard with one long buzz. The OV3660 camera captures at 2048 × 1536, and the page preserves up to that resolution. Pending photos are lost if the PC app stops, and submitted photos stay only in open browser tabs until another photo or tab close. The token itself is never shown on the page. The XIAO receives status updates, not photo previews.
+
+The earlier Quick Tunnel launcher below is a fallback only. It **redeploys the live Worker** to a temporary address, so the stable Contabo route will stop working until the Worker is deployed again with `DESKTOP_ORIGIN=https://manu-relay.wiphk.com`.
 
 Start hosting from a normal PowerShell window at the repository root:
 
 ```powershell
 npm ci --prefix deploy
+$env:ACCESSIBLE_AI_TOKEN = '<long random value>'
 python scripts/host_cloudflare.py
 ```
 
-The launcher uses Claude Opus 5.5, Codex GPT-6 Luna for review, and Codex GPT-6 Sol for fallback. Pass `--model`, `--review-model`, or `--fallback-model` to override them. Restart the launcher after updating the app; an already-running process keeps its previous code.
+The launcher uses Codex GPT-6.1 Sol. It fails before downloading or deploying anything when the token is missing or invalid, and it never prints the token. Pass `--model` to select another Codex model. Restart the launcher after updating the app; an already-running process keeps its previous code.
 
 If using the virtual environment from setup, substitute `.\.venv\Scripts\python` for `python`. The launcher requires `CLOUDFLARE_API_TOKEN` in its environment with Workers and DNS permissions. Never paste credentials into source, arguments, logs, or chat. It checks that the hostname is unused or already belongs to this Worker; it refuses to replace another service. It downloads the official Windows cloudflared release into ignored `.runtime/` and verifies the published SHA-256 digest on first installation.
 
@@ -106,4 +153,4 @@ python tests/e2e_proxy.py
 node --test deploy/worker.test.mjs
 ```
 
-The proxy test still needs working outbound connectivity, DNS, cloudflared, Node.js, and the installed deployment dependencies. Its setup failure is not a passing browser test. Public deployed acceptance is separate: `python tests/e2e_hosted.py` submits a **real AI image request**. Run it only when provider usage is authorized. `--host-ip` can use an independently verified Cloudflare address for diagnostics without disabling certificate validation; success with that option does not prove ordinary DNS works.
+The proxy test still needs working outbound connectivity, DNS, cloudflared, Node.js, and the installed deployment dependencies. Its setup failure is not a passing browser test. Public deployed acceptance is separate: `python tests/e2e_hosted.py` submits a **real AI image request**. Run it only when provider usage is authorized. It accepts `--token` or reads `ACCESSIBLE_AI_TOKEN` and appends the token to the page URL. `--host-ip` can use an independently verified Cloudflare address for diagnostics without disabling certificate validation; success with that option does not prove ordinary DNS works.

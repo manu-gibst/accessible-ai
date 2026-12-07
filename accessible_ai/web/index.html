@@ -5,45 +5,111 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#102c2b">
   <title>Accessible AI · Image to answer</title>
+  <link rel="stylesheet" href="/vendor/katex.min.css">
   <style>
-    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #163431; background: #f3f4ed; }
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; color: #eaf3ef; background: #0c1719; }
     * { box-sizing: border-box; }
     body { margin: 0; }
     main { max-width: 680px; margin: auto; padding: 32px 20px 64px; }
-    header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    .header-actions { display: flex; align-items: center; gap: 8px; }
+    .settings-button { background: #273b3c; color: #eaf3ef; padding: 8px 12px; min-height: 38px; }
     .brand { font-size: 14px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
-    .badge { font-size: 13px; border: 1px solid #bdc9c1; padding: 7px 12px; border-radius: 30px; }
+    .badge { font-size: 13px; border: 1px solid #55706e; padding: 7px 12px; border-radius: 30px; }
     h1 { font-size: clamp(34px, 8vw, 52px); line-height: 1.05; letter-spacing: -.045em; margin: 45px 0 16px; }
-    p { line-height: 1.6; color: #53665f; }
-    section { border: 1px solid #d5ddd2; border-radius: 20px; background: #fffef9; padding: 24px; margin-top: 24px; }
+    p { line-height: 1.6; color: #aebfba; }
+    section { border: 1px solid #334a49; border-radius: 20px; background: #172729; padding: 24px; margin-top: 24px; }
     h2 { font-size: 19px; margin: 0 0 16px; }
     .actions { display: flex; flex-wrap: wrap; gap: 10px; }
     button, .file-button { font: inherit; font-weight: 650; border-radius: 12px; padding: 13px 18px; cursor: pointer; min-height: 48px; }
     button { border: 0; background: #1e5c50; color: white; }
     button:disabled { opacity: .45; cursor: not-allowed; }
-    .file-button { background: #e9eee3; border: 1px solid #ccd8c8; display: inline-block; }
-    .file-button:focus-within { outline: 3px solid #1e5c50; outline-offset: 3px; }
+    .file-button { background: #273b3c; border: 1px solid #55706e; display: inline-block; }
+    .file-button:focus-within { outline: 3px solid #76d5bc; outline-offset: 3px; }
     .file-button input { position: absolute; width: 1px; height: 1px; overflow: hidden; opacity: 0; }
     label.instructions { display: block; font-size: 14px; font-weight: 650; margin: 22px 0 8px; }
-    textarea { width: 100%; font: inherit; padding: 12px; border: 1px solid #b7c7bc; border-radius: 10px; background: white; color: inherit; }
+    textarea { width: 100%; font: inherit; padding: 12px; border: 1px solid #55706e; border-radius: 10px; background: #0e1b1d; color: inherit; }
     textarea { resize: vertical; }
-    :focus-visible { outline: 3px solid #268977; outline-offset: 3px; }
-    #preview { width: 100%; max-height: 320px; object-fit: contain; border-radius: 10px; background: #eef0e9; margin-top: 18px; }
-    #send { width: 100%; margin-top: 16px; }
+    :focus-visible { outline: 3px solid #76d5bc; outline-offset: 3px; }
+    #preview, #capture-preview { width: 100%; max-height: 320px; object-fit: contain; border-radius: 10px; background: #0e1b1d; margin-top: 18px; }
+    #send, #camera-submit { width: 100%; margin-top: 16px; }
     #status { margin-bottom: 12px; }
-    progress { width: 100%; accent-color: #1e5c50; }
-    #response { white-space: pre-wrap; overflow-wrap: anywhere; font-family: inherit; line-height: 1.6; max-height: 360px; overflow: auto; }
+    progress { width: 100%; accent-color: #76d5bc; }
+    #response { overflow-wrap: anywhere; line-height: 1.7; max-height: 65vh; overflow: auto; font-size: 16px; }
+    #response > :first-child { margin-top: 0; }
+    #response > :last-child { margin-bottom: 0; }
+    #response h1, #response h2, #response h3 { color: #eaf3ef; line-height: 1.3; margin: 1.4em 0 .5em; }
+    #response h1 { font-size: 1.35em; } #response h2 { font-size: 1.2em; } #response h3 { font-size: 1.08em; }
+    #response p, #response li { color: #eaf3ef; }
+    #response ol, #response ul { padding-left: 1.6em; }
+    #response li { margin: .6em 0; padding-left: .15em; }
+    #response .katex-display { overflow-x: auto; overflow-y: hidden; padding: 8px 0; }
+    #response pre { overflow-x: auto; padding: 12px; border-radius: 8px; background: #0e1b1d; }
+    #response code { font-size: .9em; }
+    #response a { color: #76d5bc; }
     .small { font-size: 13px; }
-    #error { color: #a02920; }
+    #error, #camera-error { color: #ffb4a9; }
+    #knowledge-error { color: #ffb4a9; }
+    #knowledge-settings { margin-top: 16px; }
+    #knowledge-list { margin: 10px 0; padding-left: 22px; overflow-wrap: anywhere; }
+    .mode-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; font-weight: 650; }
+    .mode-setting input { width: 24px; height: 24px; accent-color: #76d5bc; }
+    #camera-source { width: 100%; min-height: 44px; padding: 8px; border-radius: 10px; background: #0e1b1d; color: inherit; border: 1px solid #55706e; }
+    .capture-screen, .gallery-screen, .photo-modal { position: fixed; inset: 0; z-index: 10; background: #0c1719; display: flex; flex-direction: column; }
+    .capture-screen { background: #05090a; }
+    .capture-screen > img { flex: 1; width: 100%; min-height: 0; object-fit: contain; }
+    .screen-bar { display: flex; align-items: center; gap: 10px; padding: max(12px, env(safe-area-inset-top)) 14px 12px; }
+    .screen-bar .spacer { flex: 1; }
+    .screen-bar button { padding: 9px 13px; min-height: 40px; }
+    .capture-hint { text-align: center; padding: 12px; margin: 0; }
+    #remote-capture { margin: 0 14px 10px; }
+    .gallery-screen { z-index: 20; overflow: auto; padding-bottom: 24px; }
+    .gallery-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; padding: 12px; }
+    .photo-card { background: #172729; border: 1px solid #334a49; border-radius: 14px; overflow: hidden; }
+    .photo-card > button { display: block; width: 100%; padding: 0; border-radius: 0; background: transparent; }
+    .photo-card img { width: 100%; aspect-ratio: 1; object-fit: contain; background: #05090a; display: block; }
+    .photo-card p { padding: 0 12px; margin: 8px 0; }
+    .photo-actions { display: flex; gap: 8px; padding: 8px; }
+    .photo-actions button { flex: 1; min-height: 42px; padding: 8px; }
+    .photo-modal { z-index: 30; overflow: auto; padding-bottom: 32px; }
+    .photo-modal > img { width: 100%; max-height: 85vh; object-fit: contain; background: #05090a; }
+    .photo-modal .photo-actions, .photo-modal .modal-answer { width: min(720px, 100%); margin: 0 auto; }
+    .modal-answer { padding: 16px; line-height: 1.65; overflow-wrap: anywhere; }
+    body.capture-mode #knowledge-settings:not([hidden]) { position: fixed; z-index: 15; inset: 64px 12px auto; max-height: calc(100vh - 80px); overflow: auto; margin: 0; }
     [hidden] { display: none !important; }
     footer { margin-top: 22px; }
   </style>
 </head>
 <body>
 <main>
-  <header><span class="brand">Accessible AI</span><span id="connection" class="badge" role="status">Connecting…</span></header>
+  <header><span class="brand">Accessible AI</span><div class="header-actions"><button id="settings-toggle" class="settings-button" type="button" aria-expanded="false" aria-controls="knowledge-settings">Settings</button><span id="connection" class="badge" role="status">Connecting…</span></div></header>
+  <section id="knowledge-settings" aria-labelledby="knowledge-heading" hidden>
+    <label class="mode-setting" for="capture-mode-toggle">Camera capturing mode <input id="capture-mode-toggle" type="checkbox"></label>
+    <p class="small">Show a live camera and save photos on the PC. When the PC is offline, cloud photos and answers exist only during the active session.</p>
+    <button id="backend-switch" type="button" class="settings-button" hidden>Use PC again</button>
+    <label class="instructions" for="camera-source">Camera source</label>
+    <select id="camera-source"><option value="wearable">ESP wearable camera</option><option value="phone">Another phone's camera</option></select>
+    <div id="phone-camera-setup" hidden><p class="small">On the other phone, open the <a id="phone-camera-link" target="_blank" rel="noopener">Phone camera page</a>, allow camera access, and leave that page open. It needs HTTPS to use the phone camera.</p><button id="phone-camera-copy" type="button" class="settings-button">Copy camera link</button><p id="phone-camera-copy-status" class="small" role="status"></p></div>
+    <h2>WhatsApp answers</h2>
+    <p class="small">When AI finishes a gallery photo, send that photo and a private link to its photo-and-answer page from your linked WhatsApp account. Enter up to 5 numbers, one per line, with country codes. The link works while this PC is online and stops working if you remove the photo.</p>
+    <label class="instructions" for="whatsapp-numbers">Recipient numbers</label>
+    <textarea id="whatsapp-numbers" rows="4" placeholder="+923432582523&#10;+8613812345678" autocomplete="off"></textarea>
+    <button id="whatsapp-save" type="button" disabled>Save WhatsApp recipients</button>
+    <p id="whatsapp-message" class="small" role="status">Checking WhatsApp settings...</p>
+    <h2 id="knowledge-heading">Knowledge base</h2>
+    <p class="small">Upload TXT, Markdown, PDF, or DOCX files. The app extracts their text and uses relevant passages when answering camera photos. The extracted text stays on this PC until you clear it.</p>
+    <div class="actions">
+      <label class="file-button">Choose documents<input id="knowledge-files" type="file" accept=".txt,.md,.pdf,.docx" multiple></label>
+      <label class="file-button">Choose a folder<input id="knowledge-folder" type="file" accept=".txt,.md,.pdf,.docx" webkitdirectory multiple></label>
+    </div>
+    <p id="knowledge-selection" class="small">No files selected. Each upload replaces the current knowledge base.</p>
+    <div class="actions"><button id="knowledge-upload" type="button" disabled>Upload and replace</button><button id="knowledge-clear" type="button" class="settings-button">Clear knowledge base</button></div>
+    <p id="knowledge-message" class="small" role="status">Checking knowledge base…</p>
+    <p id="knowledge-error" role="alert" hidden></p>
+    <ul id="knowledge-list" class="small"></ul>
+  </section>
   <h1>A picture in.<br>An answer at your pace.</h1>
-  <p>Send a photo to Claude, then type the answer on your computer one keypress at a time.</p>
+  <p>Send a photo to AI, then review the answer on your computer.</p>
   <section>
     <h2>1. Add your image</h2>
     <div class="actions">
@@ -52,20 +118,49 @@
     </div>
     <img id="preview" alt="Selected image preview" hidden>
     <p id="filename" class="small">JPEG, PNG, or WebP. Up to 10 MB.</p>
-    <label class="instructions" for="prompt">What should Claude do? (optional)</label>
+    <label class="instructions" for="prompt">What should AI do? (optional)</label>
     <textarea id="prompt" rows="3" maxlength="8000" placeholder="Answer the question in this image…"></textarea>
     <button id="send" disabled>Get answer</button>
     <p id="error" role="alert" hidden></p>
   </section>
+  <section aria-labelledby="capture-heading">
+    <h2 id="capture-heading">2. Camera photo</h2>
+    <p id="capture-caption" class="small">Press the wearable button to take a photo, even while AI works on the previous one. The newest pending photo replaces the last. Check it here, then press Submit photo to ask AI.</p>
+    <img id="capture-preview" alt="Most recent photo received while this page was open" hidden>
+    <p><a id="capture-full" target="_blank" rel="noopener" hidden>Open full-size photo</a></p>
+    <label class="instructions" for="camera-prompt">Instructions for this camera photo (optional)</label>
+    <textarea id="camera-prompt" rows="2" maxlength="8000" placeholder="Answer the question in this photo…"></textarea>
+    <button id="camera-submit" type="button" disabled>Submit photo</button>
+    <button id="camera-discard" type="button" class="settings-button" disabled>Discard photo</button>
+    <p id="camera-error" role="alert" hidden></p>
+  </section>
   <section aria-labelledby="answer-heading">
-    <h2 id="answer-heading">2. Your answer</h2>
+    <h2 id="answer-heading">3. Your answer</h2>
     <p id="status" role="status" aria-live="polite">Waiting for an image.</p>
     <progress id="progress" max="1" value="0" aria-label="Response typing progress"></progress>
     <p id="count" class="small">0 characters typed</p>
-    <pre id="response">Your answer will appear here.</pre>
+    <div id="response" aria-label="AI answer">Your answer will appear here.</div>
   </section>
-  <footer><p class="small">On your computer: select a textbox, hold the pointer in the bottom-left corner, then press keys to advance the answer. Escape pauses. The pointer moves to the center when finished.</p></footer>
+  <footer><p class="small">When desktop typing is enabled: select a textbox, hold the pointer in the bottom-left corner, then press keys to advance the answer. Escape pauses.</p></footer>
 </main>
+<div id="capture-screen" class="capture-screen" hidden>
+  <div class="screen-bar"><strong>Camera</strong><span class="spacer"></span><button id="photos-open" type="button">0 photos</button><button id="capture-settings" type="button" class="settings-button">Settings</button></div>
+  <img id="stream-image" alt="Live wearable camera view">
+  <p id="stream-status" class="capture-hint" role="status">Waiting for camera stream…</p>
+  <button id="remote-capture" type="button" hidden>Capture photo</button>
+</div>
+<div id="gallery-screen" class="gallery-screen" hidden>
+  <div class="screen-bar"><button id="gallery-close" type="button" class="settings-button">← Camera</button><strong>Photos</strong></div>
+  <p id="gallery-message" class="small" role="status" style="padding:0 14px">Photos are stored on this PC until removed.</p>
+  <div id="gallery-grid" class="gallery-grid"></div>
+</div>
+<div id="photo-modal" class="photo-modal" role="dialog" aria-modal="true" aria-label="Photo details" hidden>
+  <div class="screen-bar"><button id="modal-close" type="button" class="settings-button">← Photos</button><span id="modal-state" class="spacer"></span></div>
+  <img id="modal-image" alt="Selected full-size photo">
+  <div class="photo-actions"><button id="modal-like" type="button" aria-label="Like and process with AI">♡ Like</button><button id="modal-remove" type="button" class="settings-button" aria-label="Remove photo">🗑 Remove</button></div>
+  <div id="modal-answer" class="modal-answer" aria-live="polite"></div>
+</div>
+<script src="/vendor/answer-renderer.js"></script>
 <script>
   const element = id => document.getElementById(id);
   function clearOldFragment() {
@@ -73,31 +168,362 @@
   }
   clearOldFragment();
   addEventListener('hashchange', clearOldFragment);
-  let socket, imageFile, previewUrl, phase = 'idle', reconnectTimer, uploading = false;
+  const accessToken = new URLSearchParams(location.search).get('token') || '';
+  let socket, imageFile, previewUrl, captureUrl, lastPreviewRequestId = 0, phase = 'idle', reconnectTimer, uploading = false;
+  let knowledgeFiles = [], knowledgeUploading = false, knowledgeLoaded = false, knowledgeWaiter = null;
+  let whatsappSaving = false, whatsappAvailable = false, whatsappDirty = false;
+  let whatsappSocket, whatsappReconnectTimer;
+  let stagedCaptureId = null, cameraSubmitting = false;
+  const modeKey = 'accessible-ai-camera-capture-mode';
+  const sourceKey = 'accessible-ai-camera-source';
+  const backendKey = 'accessible-ai-backend';
+  let backendMode = 'desktop';
+  try { if (localStorage.getItem(backendKey) === 'cloud') backendMode = 'cloud'; } catch {}
+  let captureMode = false, galleryPhotos = [], selectedPhotoId = null;
+  let cameraSource = 'wearable', phoneConnected = false;
+  try { captureMode = localStorage.getItem(modeKey) === 'true'; } catch {}
+  try { if (localStorage.getItem(sourceKey) === 'phone') cameraSource = 'phone'; } catch {}
+  element('capture-mode-toggle').checked = captureMode;
+  element('camera-source').value = cameraSource;
+  const phoneCameraUrl = new URL('/phone-camera.html', location.href);
+  if (accessToken) phoneCameraUrl.searchParams.set('token', accessToken);
+  function setBackend(mode) {
+    backendMode = mode;
+    try { localStorage.setItem(backendKey, mode); } catch {}
+    if (mode === 'cloud') phoneCameraUrl.searchParams.set('backend', 'cloud');
+    else phoneCameraUrl.searchParams.set('backend', 'desktop');
+    element('phone-camera-link').href = phoneCameraUrl.href;
+    element('backend-switch').hidden = mode !== 'cloud';
+    element('gallery-message').textContent = mode === 'cloud'
+      ? 'Cloud gallery is temporary. Photos and answers disappear when the cloud session ends or the service restarts.'
+      : 'Photos are stored on this PC until removed.';
+    element('knowledge-message').textContent = mode === 'cloud'
+      ? 'Knowledge documents need the PC connection.' : 'Checking knowledge base...';
+    updateKnowledgeButtons();
+  }
+  setBackend(backendMode);
+  element('capture-screen').hidden = !captureMode;
+  document.body.classList.toggle('capture-mode', captureMode);
+  function updateCameraSource() {
+    element('phone-camera-setup').hidden = cameraSource !== 'phone';
+    element('remote-capture').hidden = cameraSource !== 'phone';
+    element('remote-capture').disabled = !phoneConnected || socket?.readyState !== WebSocket.OPEN;
+    element('stream-image').removeAttribute('src');
+    element('stream-status').textContent = cameraSource === 'phone'
+      ? (phoneConnected ? 'Phone connected. Waiting for its camera stream…' : 'Waiting for the other phone. Open the Phone camera page from Settings.')
+      : 'Waiting for wearable camera stream… Press its button to save a photo.';
+  }
+  updateCameraSource();
+  function subscribeCamera() {
+    if (socket?.readyState === WebSocket.OPEN)
+      socket.send(JSON.stringify({type: 'stream_subscribe', enabled: captureMode, source: cameraSource}));
+  }
+  function setCaptureMode(enabled) {
+    captureMode = enabled;
+    try { localStorage.setItem(modeKey, String(enabled)); } catch {}
+    element('capture-mode-toggle').checked = enabled;
+    element('capture-screen').hidden = !enabled;
+    element('knowledge-settings').hidden = true;
+    document.body.classList.toggle('capture-mode', enabled);
+    if (!enabled) { element('gallery-screen').hidden = true; closePhotoModal(); }
+    subscribeCamera();
+  }
+  function photoCount() {
+    const count = galleryPhotos.length;
+    element('photos-open').textContent = `${count} photo${count === 1 ? '' : 's'}`;
+  }
+  function photoAction(label, title, callback, disabled = false) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.textContent = label; button.title = title;
+    button.setAttribute('aria-label', title); button.disabled = disabled;
+    button.onclick = callback;
+    return button;
+  }
+  function likePhoto(id) {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({type: 'gallery_like', id}));
+  }
+  function removePhoto(id) {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({type: 'gallery_remove', id}));
+    if (selectedPhotoId === id) closePhotoModal(false);
+  }
+  function renderGallery() {
+    photoCount();
+    const grid = element('gallery-grid');
+    grid.replaceChildren();
+    for (const photo of galleryPhotos) {
+      const card = document.createElement('article'); card.className = 'photo-card';
+      const open = photoAction('', `Open photo ${photo.state}`, () => openPhotoModal(photo.id));
+      const img = document.createElement('img'); img.src = `data:image/jpeg;base64,${photo.thumbnail}`;
+      img.alt = `Captured photo, ${photo.state}`; open.append(img);
+      const state = document.createElement('p');
+      state.textContent = `${photo.state}${photo.ai_status ? ` · AI ${photo.ai_status}` : ''}`;
+      const actions = document.createElement('div'); actions.className = 'photo-actions';
+      actions.append(photoAction('♡', 'Like and process with AI', () => likePhoto(photo.id), photo.state !== 'Pending'),
+        photoAction('🗑', 'Remove photo', () => removePhoto(photo.id)));
+      card.append(open, state, actions); grid.append(card);
+    }
+    if (!galleryPhotos.length) element('gallery-message').textContent = cameraSource === 'phone'
+      ? 'No photos yet. Tap Capture photo in camera mode.' : 'No photos yet. Press the wearable button in camera mode.';
+    else element('gallery-message').textContent = 'Photos are stored on this PC until removed.';
+    if (selectedPhotoId) updatePhotoModal();
+  }
+  function updatePhotoModal() {
+    const photo = galleryPhotos.find(item => item.id === selectedPhotoId);
+    if (!photo) { closePhotoModal(); return; }
+    element('modal-state').textContent = `${photo.state}${photo.ai_status ? ` · AI ${photo.ai_status}` : ''}`;
+    element('modal-like').disabled = photo.state !== 'Pending';
+    if (photo.answer && window.renderAnswerInto)
+      window.renderAnswerInto(element('modal-answer'), photo.answer, photo.answer);
+    else element('modal-answer').textContent = photo.answer || (photo.ai_status === 'processing'
+      ? 'AI is processing this photo…' : photo.error || 'Like this photo to get an AI response.');
+  }
+  function openPhotoModal(id) {
+    selectedPhotoId = id;
+    element('photo-modal').hidden = false;
+    element('modal-image').removeAttribute('src');
+    updatePhotoModal();
+    if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: 'gallery_get', id}));
+  }
+  function closePhotoModal(markRead = true) {
+    const photo = galleryPhotos.find(item => item.id === selectedPhotoId);
+    if (markRead && photo?.ai_status === 'done' && photo.state === 'Processing' && socket?.readyState === WebSocket.OPEN)
+      socket.send(JSON.stringify({type: 'gallery_finish', id: photo.id}));
+    selectedPhotoId = null; element('photo-modal').hidden = true; element('modal-image').removeAttribute('src');
+  }
   function showError(message) { element('error').textContent = message; element('error').hidden = false; }
   function updateButton() { element('send').disabled = uploading || !imageFile || socket?.readyState !== WebSocket.OPEN || ['generating', 'typing'].includes(phase); }
+  function updateCameraButton() {
+    const available = stagedCaptureId !== null && !cameraSubmitting && socket?.readyState === WebSocket.OPEN;
+    element('camera-submit').disabled = !available || ['generating', 'typing'].includes(phase);
+    element('camera-discard').disabled = !available;
+  }
+  function updateKnowledgeButtons() {
+    const connected = socket?.readyState === WebSocket.OPEN && knowledgeLoaded && backendMode !== 'cloud';
+    element('knowledge-upload').disabled = !connected || knowledgeUploading || !knowledgeFiles.length;
+    element('knowledge-clear').disabled = !connected || knowledgeUploading;
+  }
+  function sendKnowledge(message, expectedType) {
+    if (socket?.readyState !== WebSocket.OPEN) return Promise.reject(new Error('Connection lost. Reconnect and try again.'));
+    if (knowledgeWaiter) return Promise.reject(new Error('A document upload is already in progress.'));
+    return new Promise((resolve, reject) => {
+      knowledgeWaiter = {expectedType, resolve, reject};
+      socket.send(JSON.stringify(message));
+    });
+  }
+  function showKnowledgeStatus(message) {
+    knowledgeLoaded = true;
+    knowledgeUploading = false;
+    element('knowledge-error').hidden = true;
+    element('knowledge-message').textContent = message.documents.length
+      ? `${message.documents.length} documents loaded · ${message.excerpts} excerpts` : 'No documents loaded.';
+    const list = element('knowledge-list');
+    list.replaceChildren(...message.documents.map(name => {
+      const item = document.createElement('li'); item.textContent = name; return item;
+    }));
+    updateKnowledgeButtons();
+  }
+  function connectWhatsapp() {
+    clearTimeout(whatsappReconnectTimer);
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    const params = new URLSearchParams({preview: '1', backend: 'desktop'});
+    if (accessToken) params.set('token', accessToken);
+    whatsappSocket = new WebSocket(`${scheme}://${location.host}/ws?${params}`);
+    whatsappSocket.onopen = () => whatsappSocket.send(JSON.stringify({type: 'whatsapp_config'}));
+    whatsappSocket.onmessage = event => {
+      const message = JSON.parse(event.data);
+      if (message.type === 'whatsapp_config') {
+        whatsappAvailable = message.available === true;
+        if (!whatsappDirty || whatsappSaving) {
+          element('whatsapp-numbers').value = message.numbers.join('\n');
+          whatsappDirty = false;
+        }
+        element('whatsapp-save').disabled = !whatsappAvailable;
+        element('whatsapp-message').textContent = whatsappAvailable
+          ? whatsappSaving ? `${message.numbers.length} WhatsApp number${message.numbers.length === 1 ? '' : 's'} saved on the PC.`
+            : whatsappDirty ? 'Unsaved number edits. Tap Save WhatsApp recipients.'
+              : `${message.numbers.length} WhatsApp number${message.numbers.length === 1 ? '' : 's'} saved on the PC.`
+          : 'WhatsApp delivery needs the hosted PC connection and its linked WhatsApp account.';
+        whatsappSaving = false;
+      } else if (message.type === 'whatsapp_delivery') {
+        element('whatsapp-message').textContent = message.state === 'sent'
+          ? `Photo and link sent to ${message.number}.`
+          : message.state === 'sending' ? `Sending photo and link to ${message.number}...`
+            : message.state === 'skipped' ? `Skipped ${message.number} because it was removed.`
+              : `Could not send to ${message.number}. ${message.message || ''}`;
+      } else if (message.type === 'error' && whatsappSaving) {
+        whatsappSaving = false;
+        element('whatsapp-save').disabled = !whatsappAvailable;
+        element('whatsapp-message').textContent = message.message;
+      }
+    };
+    whatsappSocket.onclose = () => {
+      whatsappAvailable = false;
+      whatsappSaving = false;
+      element('whatsapp-save').disabled = true;
+      element('whatsapp-message').textContent = 'PC connection unavailable for WhatsApp. Your number edits will stay here until it reconnects.';
+      whatsappReconnectTimer = setTimeout(connectWhatsapp, 3000);
+    };
+  }
   function connect() {
     clearTimeout(reconnectTimer);
     element('connection').textContent = 'Connecting…';
-    socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+    const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    const params = new URLSearchParams({preview: '1'});
+    if (accessToken) params.set('token', accessToken);
+    if (backendMode === 'cloud') params.set('backend', 'cloud');
+    socket = new WebSocket(`${scheme}://${location.host}/ws?${params}`);
+    socket.onopen = () => {
+      socket.send(JSON.stringify({type: 'knowledge_status'}));
+      socket.send(JSON.stringify({type: 'gallery_list'}));
+      socket.send(JSON.stringify({type: 'camera_presence_request'}));
+      if (captureMode) subscribeCamera();
+      updateKnowledgeButtons();
+    };
     socket.onmessage = event => {
       const message = JSON.parse(event.data);
-      if (message.type === 'error') { uploading = false; showError(message.message); updateButton(); return; }
+      if (message.type === 'error') {
+        if (!element('gallery-screen').hidden || !element('photo-modal').hidden) {
+          element('gallery-message').textContent = message.message;
+          if (!element('photo-modal').hidden) element('modal-answer').textContent = message.message;
+          return;
+        }
+        if (knowledgeWaiter) {
+          const waiter = knowledgeWaiter; knowledgeWaiter = null;
+          waiter.reject(new Error(message.message));
+        } else if (cameraSubmitting) {
+          cameraSubmitting = false;
+          element('camera-error').textContent = message.message;
+          element('camera-error').hidden = false;
+          updateCameraButton();
+        } else if (knowledgeUploading) {
+          knowledgeUploading = false;
+          element('knowledge-error').textContent = message.message;
+          element('knowledge-error').hidden = false;
+          updateKnowledgeButtons();
+        } else { uploading = false; showError(message.message); updateButton(); }
+        return;
+      }
+      if (message.type === 'knowledge_ack') {
+        if (knowledgeWaiter?.expectedType === 'knowledge_ack') {
+          const waiter = knowledgeWaiter; knowledgeWaiter = null; waiter.resolve(message);
+        }
+        return;
+      }
+      if (message.type === 'gallery_list') { galleryPhotos = message.photos; renderGallery(); return; }
+      if (message.type === 'camera_presence') {
+        phoneConnected = message.phone_connected;
+        if (cameraSource === 'phone') updateCameraSource();
+        return;
+      }
+      if (message.type === 'gallery_photo') {
+        if (message.id === selectedPhotoId) element('modal-image').src = `data:image/jpeg;base64,${message.data}`;
+        return;
+      }
+      if (message.type === 'stream_frame') {
+        if (captureMode) {
+          element('stream-image').src = `data:image/jpeg;base64,${message.data}`;
+          element('stream-status').textContent = cameraSource === 'phone'
+            ? 'Phone camera connected. Tap Capture photo to save a full-resolution image.'
+            : 'Press the wearable button to save a high-resolution photo.';
+        }
+        return;
+      }
+      if (message.type === 'knowledge_status') {
+        showKnowledgeStatus(message);
+        if (knowledgeWaiter?.expectedType === 'knowledge_status') {
+          const waiter = knowledgeWaiter; knowledgeWaiter = null; waiter.resolve(message);
+        }
+        return;
+      }
+      if (message.type === 'camera_state') {
+        if (!message.staged && stagedCaptureId !== null) {
+          stagedCaptureId = null;
+          element('capture-preview').hidden = true;
+          element('capture-full').hidden = true;
+          element('capture-caption').textContent = 'The pending photo is no longer available. Press the wearable button to take another.';
+        }
+        updateCameraButton();
+        return;
+      }
+      if (message.type === 'camera_submitted') {
+        if (message.capture_id === stagedCaptureId) {
+          stagedCaptureId = null;
+          cameraSubmitting = false;
+          lastPreviewRequestId = message.request_id;
+          element('capture-caption').textContent = 'Photo submitted to AI. The preview stays here until the next photo or tab close.';
+          updateCameraButton();
+        }
+        return;
+      }
+      if (message.type === 'camera_discarded') {
+        if (message.capture_id === stagedCaptureId) {
+          stagedCaptureId = null;
+          cameraSubmitting = false;
+          element('capture-preview').hidden = true;
+          element('capture-full').hidden = true;
+          element('capture-caption').textContent = 'Photo discarded. Press the wearable button to take another.';
+          if (captureUrl) { URL.revokeObjectURL(captureUrl); captureUrl = null; }
+          updateCameraButton();
+        }
+        return;
+      }
+      if (message.type === 'image_preview') {
+        if (!message.staged && stagedCaptureId !== null) return;
+        const bytes = Uint8Array.from(atob(message.data), character => character.charCodeAt(0));
+        if (captureUrl) URL.revokeObjectURL(captureUrl);
+        captureUrl = URL.createObjectURL(new Blob([bytes], {type: 'image/jpeg'}));
+        element('capture-preview').src = captureUrl;
+        element('capture-preview').hidden = false;
+        element('capture-full').href = captureUrl;
+        element('capture-full').hidden = false;
+        if (message.staged) {
+          stagedCaptureId = message.capture_id;
+          cameraSubmitting = false;
+          element('capture-caption').textContent = ['generating', 'typing'].includes(phase)
+            ? 'New photo saved. Wait for the current answer, then press Submit photo.'
+            : 'Camera photo ready. Check it, then press Submit photo to ask AI.';
+          element('camera-error').hidden = true;
+        } else {
+          element('capture-caption').textContent = `Photo received for request #${message.request_id}. This preview stays in this tab until another photo arrives or the tab closes.`;
+        }
+        lastPreviewRequestId = message.request_id;
+        updateCameraButton();
+        return;
+      }
       if (message.type !== 'status') return;
+      if (message.backend === 'cloud' && backendMode !== 'cloud') setBackend('cloud');
+      if (message.phase === 'generating' && message.request_id !== lastPreviewRequestId && stagedCaptureId === null) {
+        element('capture-preview').hidden = true;
+        element('capture-full').hidden = true;
+        element('capture-caption').textContent = 'Processing the new photo…';
+      }
       uploading = false;
       element('error').hidden = true;
-      element('connection').textContent = 'Connected';
+      element('connection').textContent = backendMode === 'cloud' ? 'Cloud connected' : 'Connected';
       phase = message.phase;
+      if (stagedCaptureId !== null && !['generating', 'typing'].includes(phase)) {
+        element('capture-caption').textContent = 'Camera photo ready. Check it, then press Submit photo to ask AI.';
+      }
       element('status').textContent = message.message;
       element('progress').max = message.total || 1;
       element('progress').value = message.position;
       element('count').textContent = `${message.position} / ${message.total} characters typed`;
-      element('response').textContent = message.response || 'Your answer will appear here.';
-      updateButton();
+      if (window.renderAnswer) window.renderAnswer(message.formatted_response || message.response, message.response);
+      else element('response').textContent = message.response || 'Your answer will appear here.';
+      updateButton(); updateCameraButton();
     };
     socket.onclose = () => {
+      if (knowledgeWaiter) {
+        const waiter = knowledgeWaiter; knowledgeWaiter = null;
+        waiter.reject(new Error('Connection lost. Reconnect and try again.'));
+      }
       uploading = false;
-      element('connection').textContent = 'Disconnected'; updateButton();
+      knowledgeUploading = false; knowledgeLoaded = false;
+      element('connection').textContent = 'Disconnected'; updateButton(); updateKnowledgeButtons(); updateCameraButton();
+      element('remote-capture').disabled = true;
+      element('stream-status').textContent = 'Disconnected. Reconnecting to camera…';
       reconnectTimer = setTimeout(connect, 2000);
     };
     socket.onerror = () => { element('connection').textContent = 'Connection failed'; };
@@ -115,6 +541,128 @@
   }
   element('camera').onchange = selectImage;
   element('file').onchange = selectImage;
+  element('settings-toggle').onclick = () => {
+    const panel = element('knowledge-settings');
+    panel.hidden = !panel.hidden;
+    element('settings-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+  };
+  element('capture-settings').onclick = () => {
+    const panel = element('knowledge-settings'); panel.hidden = !panel.hidden;
+    element('settings-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+  };
+  element('capture-mode-toggle').onchange = event => setCaptureMode(event.target.checked);
+  element('camera-source').onchange = event => {
+    cameraSource = event.target.value;
+    try { localStorage.setItem(sourceKey, cameraSource); } catch {}
+    updateCameraSource(); subscribeCamera(); renderGallery();
+  };
+  element('phone-camera-copy').onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(phoneCameraUrl.href);
+      element('phone-camera-copy-status').textContent = 'Camera link copied. Open it on the other phone.';
+    } catch {
+      element('phone-camera-copy-status').textContent = 'Could not copy. Open the link and share its address with the other phone.';
+    }
+  };
+  element('whatsapp-save').onclick = () => {
+    if (!whatsappAvailable || whatsappSocket?.readyState !== WebSocket.OPEN) return;
+    const numbers = element('whatsapp-numbers').value.split(/[\n,;]+/)
+      .map(value => value.normalize('NFKC').replace(/[\s().-]|\p{Cf}/gu, '')).filter(Boolean);
+    const invalid = numbers.findIndex(number => !/^\+[1-9][0-9]{7,14}$/.test(number));
+    if (invalid !== -1) {
+      element('whatsapp-message').textContent = `Number ${invalid + 1} needs +, country code, and digits only.`;
+      return;
+    }
+    whatsappSaving = true;
+    element('whatsapp-save').disabled = true;
+    whatsappSocket.send(JSON.stringify({type: 'whatsapp_set', numbers}));
+    element('whatsapp-message').textContent = 'Saving recipients...';
+  };
+  element('whatsapp-numbers').oninput = () => { whatsappDirty = true; };
+  element('backend-switch').onclick = () => {
+    setBackend('desktop');
+    galleryPhotos = []; renderGallery();
+    socket?.close();
+  };
+  element('remote-capture').onclick = () => {
+    if (cameraSource === 'phone' && phoneConnected && socket?.readyState === WebSocket.OPEN) {
+      element('stream-status').textContent = 'Capturing photo on the other phone…';
+      socket.send(JSON.stringify({type: 'capture_request', source: 'phone'}));
+    }
+  };
+  element('photos-open').onclick = () => { element('gallery-screen').hidden = false; };
+  element('gallery-close').onclick = () => { element('gallery-screen').hidden = true; };
+  element('modal-close').onclick = closePhotoModal;
+  element('modal-like').onclick = () => { if (selectedPhotoId) likePhoto(selectedPhotoId); };
+  element('modal-remove').onclick = () => { if (selectedPhotoId) removePhoto(selectedPhotoId); };
+  addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      if (!element('photo-modal').hidden) closePhotoModal();
+      else if (!element('gallery-screen').hidden) element('gallery-screen').hidden = true;
+    }
+  });
+  function selectKnowledge(event) {
+    knowledgeFiles = Array.from(event.target.files).filter(file => /\.(txt|md|pdf|docx)$/i.test(file.name));
+    element('knowledge-selection').textContent = knowledgeFiles.length
+      ? `${knowledgeFiles.length} supported files selected.` : 'No supported files selected.';
+    element('knowledge-error').hidden = true;
+    updateKnowledgeButtons();
+  }
+  element('knowledge-files').onchange = selectKnowledge;
+  element('knowledge-folder').onchange = selectKnowledge;
+  element('knowledge-upload').onclick = async () => {
+    if (!knowledgeFiles.length || knowledgeUploading) return;
+    knowledgeUploading = true; updateKnowledgeButtons();
+    element('knowledge-message').textContent = 'Uploading documents…';
+    element('knowledge-error').hidden = true;
+    try {
+      await sendKnowledge({type: 'knowledge_begin'}, 'knowledge_ack');
+      for (const [index, file] of knowledgeFiles.entries()) {
+        const name = file.webkitRelativePath || file.name;
+        element('knowledge-message').textContent = `Uploading ${index + 1} of ${knowledgeFiles.length}: ${name}`;
+        await sendKnowledge({type: 'knowledge_file_begin', name}, 'knowledge_ack');
+        for (let offset = 0; offset < file.size; offset += 256 * 1024) {
+          const data = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(reader.result.split(',')[1]);
+            reader.onerror = () => reject(new Error(`Unable to read ${name}.`));
+            reader.readAsDataURL(file.slice(offset, offset + 256 * 1024));
+          });
+          await sendKnowledge({type: 'knowledge_chunk', data}, 'knowledge_ack');
+        }
+        await sendKnowledge({type: 'knowledge_file_end'}, 'knowledge_ack');
+      }
+      await sendKnowledge({type: 'knowledge_commit'}, 'knowledge_status');
+      knowledgeFiles = [];
+      element('knowledge-files').value = '';
+      element('knowledge-folder').value = '';
+      element('knowledge-selection').textContent = 'No files selected. Each upload replaces the current knowledge base.';
+      updateKnowledgeButtons();
+    } catch (error) {
+      knowledgeUploading = false;
+      element('knowledge-error').textContent = error.message;
+      element('knowledge-error').hidden = false;
+      updateKnowledgeButtons();
+    }
+  };
+  element('knowledge-clear').onclick = () => {
+    if (socket?.readyState !== WebSocket.OPEN || knowledgeUploading) return;
+    knowledgeUploading = true; updateKnowledgeButtons();
+    socket.send(JSON.stringify({type: 'knowledge_clear'}));
+  };
+  element('camera-submit').onclick = () => {
+    if (stagedCaptureId === null || cameraSubmitting || socket?.readyState !== WebSocket.OPEN) return;
+    cameraSubmitting = true;
+    element('camera-error').hidden = true;
+    updateCameraButton();
+    socket.send(JSON.stringify({
+      type: 'submit_camera', capture_id: stagedCaptureId, prompt: element('camera-prompt').value,
+    }));
+  };
+  element('camera-discard').onclick = () => {
+    if (stagedCaptureId === null || cameraSubmitting || socket?.readyState !== WebSocket.OPEN) return;
+    socket.send(JSON.stringify({type: 'discard_camera', capture_id: stagedCaptureId}));
+  };
   element('send').onclick = async () => {
     uploading = true; updateButton(); element('error').hidden = true;
     try {
@@ -129,6 +677,7 @@
     updateButton();
   };
   connect();
+  connectWhatsapp();
 </script>
 </body>
 </html>

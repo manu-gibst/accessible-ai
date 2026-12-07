@@ -4,10 +4,15 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "deploy": "wrangler deploy",
+    "build:renderer": "node build-answer-renderer.mjs",
+    "deploy": "npm run build:renderer && wrangler deploy",
     "check": "wrangler deploy --dry-run"
   },
   "devDependencies": {
-    "wrangler": "4.151.0"
+    "dompurify": "^3.4.17",
+    "esbuild": "^0.25.12",
+    "katex": "^0.19.1",
+    "marked": "^16.4.2",
+    "wrangler": "^4.154.0"
   }
 }

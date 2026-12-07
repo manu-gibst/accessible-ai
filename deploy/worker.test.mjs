@@ -7,7 +7,28 @@ test('static page stays available without a desktop connector', async () => {
   const response = await worker.fetch(new Request('https://manu.wiphk.com/'), env);
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+  assert.match(response.headers.get('Content-Security-Policy'), /img-src 'self' blob: data:/);
   assert.match(await response.text(), /Upload/);
+});
+
+test('share page forwards only its private path without app credentials', async () => {
+  const token = 'a'.repeat(43);
+  const upstream = mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(String(url), `https://manu-relay.wiphk.com/share/${token}`);
+    assert.equal(options.headers?.Cookie, undefined);
+    return new Response('<html>Shared answer</html>', { headers: { 'Content-Type': 'text/html' } });
+  });
+  try {
+    const response = await worker.fetch(new Request(`https://manu.wiphk.com/share/${token}?token=secret`, {
+      headers: { Cookie: 'private=1', Authorization: 'Bearer secret' },
+    }), { DESKTOP_ORIGIN: 'https://manu-relay.wiphk.com' });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+    assert.match(response.headers.get('Content-Security-Policy'), /script-src 'self'/);
+    assert.match(await response.text(), /Shared answer/);
+    assert.equal((await worker.fetch(new Request('https://manu.wiphk.com/share/invalid'), {})).status, 404);
+  } finally { upstream.mock.restore(); }
 });
 
 test('websocket route rejects ordinary HTTP', async () => {
@@ -16,26 +37,88 @@ test('websocket route rejects ordinary HTTP', async () => {
 });
 
 test('websocket route refuses unconfigured or arbitrary upstreams', async () => {
-  for (const origin of [undefined, 'http://127.0.0.1', 'https://example.com', 'https://valid.trycloudflare.com.evil.com']) {
+  for (const origin of [undefined, 'http://127.0.0.1', 'https://example.com', 'https://valid.trycloudflare.com.evil.com', 'http://manu-relay.wiphk.com', 'https://manu-relay.wiphk.com.evil.com']) {
     const response = await worker.fetch(new Request('https://manu.wiphk.com/ws', { headers: { Upgrade: 'websocket' } }), { DESKTOP_ORIGIN: origin });
     assert.equal(response.status, 503);
+  }
+});
+
+test('websocket route accepts the fixed Contabo relay origin', async () => {
+  const upgrade = { status: 101, webSocket: {} };
+  const upstream = mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(String(url), 'https://manu-relay.wiphk.com/ws?token=test-token');
+    assert.equal(options.headers.get('Host'), 'manu-relay.wiphk.com');
+    return upgrade;
+  });
+  try {
+    const response = await worker.fetch(new Request('https://manu.wiphk.com/ws?token=test-token', { headers: { Upgrade: 'websocket' } }), { DESKTOP_ORIGIN: 'https://manu-relay.wiphk.com' });
+    assert.equal(response, upgrade);
+  } finally {
+    upstream.mock.restore();
   }
 });
 
 test('websocket route proxies the upgrade without buffering or forwarding cookies', async () => {
   const upgrade = { status: 101, webSocket: {} };
   const upstream = mock.method(globalThis, 'fetch', async (url, options) => {
-    assert.equal(String(url), 'https://desktop-test.trycloudflare.com/ws');
+    assert.equal(String(url), 'https://desktop-test.trycloudflare.com/ws?token=test-token');
     assert.equal(options.headers.get('Upgrade'), 'websocket');
     assert.equal(options.headers.get('Cookie'), null);
     assert.equal(options.headers.get('Host'), 'desktop-test.trycloudflare.com');
     return upgrade;
   });
   try {
-    const response = await worker.fetch(new Request('https://manu.wiphk.com/ws', { headers: { Upgrade: 'websocket', Cookie: 'private=1' } }), { DESKTOP_ORIGIN: 'https://desktop-test.trycloudflare.com' });
+    const response = await worker.fetch(new Request('https://manu.wiphk.com/ws?token=test-token', { headers: { Upgrade: 'websocket', Cookie: 'private=1' } }), { DESKTOP_ORIGIN: 'https://desktop-test.trycloudflare.com' });
     assert.equal(response, upgrade);
     assert.equal(upstream.mock.calls.length, 1);
   } finally {
     upstream.mock.restore();
   }
+});
+
+test('cloud fallback requires its secrets and the shared access token', async () => {
+  const calls = [];
+  const env = {
+    DESKTOP_ORIGIN: 'https://manu-relay.wiphk.com',
+    OPENAI_API_KEY: 'fake-test-key', ACCESSIBLE_AI_TOKEN: 'correct-token',
+    FALLBACK: { getByName: name => {
+      assert.equal(name, 'personal');
+      return { fetch: async request => { calls.push(request.url); return new Response('cloud', {status: 200}); } };
+    } },
+  };
+  const makeRequest = token => new Request(`https://manu.wiphk.com/ws?backend=cloud&token=${token}`, {headers: {Upgrade: 'websocket'}});
+  assert.equal((await worker.fetch(makeRequest('wrong'), env)).status, 401);
+  assert.equal(calls.length, 0);
+  assert.equal((await worker.fetch(makeRequest('correct-token'), env)).status, 200);
+  assert.equal(calls.length, 1);
+  assert.doesNotMatch(calls[0], /token=/);
+  assert.equal((await worker.fetch(makeRequest('correct-token'), {...env, OPENAI_API_KEY: undefined})).status, 503);
+});
+
+test('offline desktop routes to cloud fallback', async () => {
+  const upstream = mock.method(globalThis, 'fetch', async () => new Response('offline', {status: 503}));
+  try {
+    const env = {
+      DESKTOP_ORIGIN: 'https://manu-relay.wiphk.com',
+      OPENAI_API_KEY: 'fake-test-key', ACCESSIBLE_AI_TOKEN: 'correct-token',
+      FALLBACK: {getByName: () => ({fetch: async () => new Response('cloud', {status: 200})})},
+    };
+    const request = new Request('https://manu.wiphk.com/ws?token=correct-token', {headers: {Upgrade: 'websocket'}});
+    assert.equal((await worker.fetch(request, env)).status, 200);
+  } finally { upstream.mock.restore(); }
+});
+
+test('desktop-only settings socket never falls back to the cloud', async () => {
+  const upstream = mock.method(globalThis, 'fetch', async () => new Response('offline', {status: 503}));
+  let fallbackCalls = 0;
+  try {
+    const env = {
+      DESKTOP_ORIGIN: 'https://manu-relay.wiphk.com',
+      OPENAI_API_KEY: 'fake-test-key', ACCESSIBLE_AI_TOKEN: 'correct-token',
+      FALLBACK: {getByName: () => { fallbackCalls++; return {fetch: async () => new Response('cloud')}; }},
+    };
+    const request = new Request('https://manu.wiphk.com/ws?backend=desktop&preview=1&token=correct-token', {headers: {Upgrade: 'websocket'}});
+    assert.equal((await worker.fetch(request, env)).status, 503);
+    assert.equal(fallbackCalls, 0);
+  } finally { upstream.mock.restore(); }
 });

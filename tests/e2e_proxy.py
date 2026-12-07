@@ -10,6 +10,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from urllib.parse import quote, urlsplit, urlunsplit
 
 import e2e_browser
 
@@ -32,8 +33,10 @@ class ProxyBrowserTests(e2e_browser.BrowserTests):
         environment["CI"] = "true"
         environment["WRANGLER_SEND_METRICS"] = "false"
         flags = 0x08000000 if os.name == "nt" else 0
+        app = urlsplit(cls.base_url)
+        app_origin = urlunsplit((app.scheme, app.netloc, app.path, "", ""))
         tunnel = start_managed(
-            [connector(), "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", cls.base_url],
+            [connector(), "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", app_origin],
             env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", creationflags=flags,
         )
@@ -52,7 +55,10 @@ class ProxyBrowserTests(e2e_browser.BrowserTests):
             stderr=subprocess.STDOUT, creationflags=flags,
         )
         cls.resources.append(lambda: stop(worker))
-        cls.base_url = f"http://127.0.0.1:{port}/"
+        token = os.environ.get("ACCESSIBLE_AI_TOKEN", "")
+        cls.base_url = f"http://127.0.0.1:{port}/" + (
+            f"?token={quote(token)}" if token else ""
+        )
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             if worker.poll() is not None:

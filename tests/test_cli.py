@@ -1,6 +1,6 @@
 import unittest
 
-from accessible_ai.__main__ import validate_public_url
+from accessible_ai.__main__ import validate_access_token, validate_public_url
 
 
 class PublicUrlTests(unittest.TestCase):
@@ -14,3 +14,18 @@ class PublicUrlTests(unittest.TestCase):
             with self.subTest(value=value):
                 with self.assertRaisesRegex(ValueError, "HTTPS origin"):
                     validate_public_url(value)
+
+
+class AccessTokenTests(unittest.TestCase):
+    def test_empty_token_keeps_local_mode(self):
+        self.assertEqual(validate_access_token(""), "")
+
+    def test_short_or_unsafe_tokens_are_rejected(self):
+        for value in ("short", "x" * 15, "bad token", "bad/token", "bad?token", "tökén"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    validate_access_token(value)
+
+    def test_url_safe_token_is_returned(self):
+        value = "A" * 16 + "-_09"
+        self.assertEqual(validate_access_token(value), value)
