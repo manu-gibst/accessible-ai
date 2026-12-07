@@ -43,6 +43,7 @@ class PageCheck:
     content_fraction: float | None = None
     content_corners: tuple | None = None
     cut_text: bool = False
+    plausible: bool = False                 # a real-looking page with adjacent measured corners
 
 
 NOT_FOUND = PageCheck(ok=False)
@@ -203,7 +204,25 @@ def check_page(frame, thr=THRESHOLDS):
     return PageCheck(
         ok=bool(plausible and fraction >= thr.content_fraction and not cut),
         corners=as_fractions, visible=visible, inferred=not all(measured),
-        content_fraction=float(fraction), content_corners=content_corners, cut_text=bool(cut))
+        content_fraction=float(fraction), content_corners=content_corners, cut_text=bool(cut),
+        plausible=bool(plausible))
+
+
+def page_outline(result):
+    """The four corners (frame fractions) when all of them were measured inside the frame
+    and the page looks plausible; otherwise None. This drives the live camera indicator, so
+    it does not ask for the content fraction a finished photo needs."""
+    if result.corners is None or not result.plausible or result.inferred:
+        return None
+    return result.corners if all(result.visible) else None
+
+
+def live_outline(data):
+    """page_outline for one live JPEG frame (bytes); None when OpenCV or the frame is bad."""
+    if not AVAILABLE:
+        return None
+    frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    return None if frame is None else page_outline(check_page(frame))
 
 
 def image_width(data):

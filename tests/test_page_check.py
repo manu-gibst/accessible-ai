@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 import cv2
+import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -131,6 +132,47 @@ class VerdictTests(unittest.TestCase):
         decoded = json.loads(json.dumps(dataclasses.asdict(result)))
         self.assertEqual(decoded["ok"], True)
         self.assertEqual(len(decoded["corners"]), 4)
+
+
+class LiveOutlineTests(unittest.TestCase):
+    """The live camera indicator: an outline only when all four corners were measured."""
+
+    @staticmethod
+    def jpeg(scene):
+        return cv2.imencode(".jpg", scene, [cv2.IMWRITE_JPEG_QUALITY, 70])[1].tobytes()
+
+    def test_full_page_in_a_stream_sized_frame_gets_four_corners(self):
+        for size in ((640, 480), (320, 240)):
+            with self.subTest(size=size):
+                quad = a4_quad((0.5, 0.5), width=0.42, size=size, landscape=False)
+                scene = render_scene(quad, size=size, lines=26)
+                outline = page_check.live_outline(self.jpeg(scene))
+                self.assertIsNotNone(outline)
+                self.assertEqual(len(outline), 4)
+                for (x, y), (ex, ey) in zip(outline, quad):
+                    self.assertAlmostEqual(x, ex, delta=0.05)
+                    self.assertAlmostEqual(y, ey, delta=0.05)
+
+    def test_page_running_off_the_frame_gets_no_outline(self):
+        scene = render_scene(a4_quad((0.5, 0.78)), size=(640, 480), lines=12)
+        self.assertIsNone(page_check.live_outline(self.jpeg(scene)))
+
+    def test_clutter_and_blank_frames_get_no_outline(self):
+        clutter = render_scene([(-5, -5), (-4, -5), (-4, -4), (-5, -4)], size=(640, 480),
+                               background="clutter")
+        self.assertIsNone(page_check.live_outline(self.jpeg(clutter)))
+        blank = np.full((480, 640, 3), 90, np.uint8)
+        self.assertIsNone(page_check.live_outline(self.jpeg(blank)))
+
+    def test_a_guessed_or_cut_corner_is_never_an_outline(self):
+        cut = check_page(render_scene(a4_quad((0.5, 0.78))))
+        self.assertIsNone(page_check.page_outline(cut))
+        self.assertIsNone(page_check.page_outline(NOT_FOUND))
+
+    def test_bad_bytes_and_missing_opencv_give_no_outline(self):
+        self.assertIsNone(page_check.live_outline(b"not a jpeg"))
+        with mock.patch.object(page_check, "AVAILABLE", False):
+            self.assertIsNone(page_check.live_outline(b"anything"))
 
 
 if __name__ == "__main__":

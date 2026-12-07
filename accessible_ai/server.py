@@ -70,7 +70,7 @@ class StagedPhoto:
 class Application:
     def __init__(self, state, provider, capture=None, prompt=DEFAULT_PROMPT, token="",
                  knowledge=None, manual_camera_submit=False, photos=None, whatsapp=None,
-                 share_origin=None, page_checker=None):
+                 share_origin=None, page_checker=None, live_checker=None):
         self.state, self.provider = state, provider
         self.capture, self.prompt, self.token = capture, prompt, token
         self.clients = set()
@@ -92,6 +92,8 @@ class Application:
         self.capture_id = 0
         self.page_checker = page_checker  # bytes -> PageCheck, or None to disable the check
         self.page_check_tasks = set()
+        self.live_checker = live_checker  # JPEG bytes -> 4 corner fractions or None (live outline)
+        self.live_busy = set()  # live-check keys with a check running; extra frames are dropped
 
     def submit(self, data=None, prompt=None, normalized=False):
         if not self.state.begin():
@@ -254,10 +256,33 @@ class Application:
                             if image.format != "JPEG" or image.width > 640 or image.height > 480:
                                 raise ValueError("Invalid camera stream frame.")
                         payload = json.dumps({"type": "stream_frame", "data": encoded})
-                        viewers = (self.phone_stream_clients if websocket in self.phone_clients
-                                   else self.stream_clients)
+                        from_phone = websocket in self.phone_clients
+                        viewers = self.phone_stream_clients if from_phone else self.stream_clients
                         await asyncio.gather(*(self.send_status(viewer, payload)
                                                for viewer in list(viewers)))
+                        if viewers:
+                            self.start_live_check(
+                                frame, "phone" if from_phone else "wearable",
+                                lambda: list(self.phone_stream_clients if from_phone
+                                             else self.stream_clients))
+                        continue
+                    if kind == "page_probe":
+                        # The browser's own camera cannot stream through the PC, so it sends
+                        # small frames here and gets the outline for just that tab.
+                        if not is_viewer:
+                            raise ValueError("Only the app page can send a probe frame.")
+                        encoded = message.get("data")
+                        if not isinstance(encoded, str) or len(encoded) > 140_000:
+                            raise ValueError("Invalid probe frame.")
+                        frame = base64.b64decode(encoded, validate=True)
+                        try:
+                            with Image.open(BytesIO(frame)) as image:
+                                if image.format != "JPEG" or image.width > 640 or image.height > 480:
+                                    raise ValueError("Invalid probe frame.")
+                        except (UnidentifiedImageError, OSError):
+                            raise ValueError("Invalid probe frame.") from None
+                        self.start_live_check(frame, "device", lambda: [websocket],
+                                              key=("device", id(websocket)))
                         continue
                     if kind == "gallery_list":
                         if not is_viewer or self.photos is None:
@@ -467,6 +492,33 @@ class Application:
             "request_id": self.state.snapshot()["request_id"] + 1,
             "data": base64.b64encode(staged.thumbnail).decode("ascii"),
         }
+
+    def start_live_check(self, frame, source, viewers, key=None):
+        """Check one live frame for the page outline without queueing: while a check for the
+        same camera is running, new frames are skipped."""
+        key = key or source
+        if self.live_checker is None or key in self.live_busy:
+            return
+        self.live_busy.add(key)
+        task = asyncio.create_task(self.run_live_check(frame, source, viewers, key))
+        self.page_check_tasks.add(task)
+        task.add_done_callback(self.page_check_tasks.discard)
+
+    async def run_live_check(self, frame, source, viewers, key):
+        try:
+            try:
+                corners = await asyncio.wait_for(
+                    asyncio.to_thread(self.live_checker, frame), PAGE_CHECK_TIMEOUT)
+            except Exception:  # includes the timeout; never log image data
+                LOGGER.warning("Live page check failed")
+                corners = None
+            payload = json.dumps({
+                "type": "page_live", "source": source,
+                "corners": None if corners is None else [list(point) for point in corners],
+            })
+            await asyncio.gather(*(self.send_status(viewer, payload) for viewer in viewers()))
+        finally:
+            self.live_busy.discard(key)
 
     async def run_page_check(self, capture_id):
         staged = self.staged_photo
