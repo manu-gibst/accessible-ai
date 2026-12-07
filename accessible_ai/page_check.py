@@ -1,0 +1,184 @@
+"""Page-framing check for a photographed A4 page. See the design spec."""
+from dataclasses import dataclass
+
+try:
+    import cv2
+    import numpy as np
+except ImportError:  # the app must still start without OpenCV
+    cv2 = np = None
+
+AVAILABLE = cv2 is not None
+
+if AVAILABLE:
+    from .page_detect import BORDER_FRACTION, detect_page, ellipse_kernel
+    from .page_geometry import (A4_LONG_MM, A4_SHORT_MM, PX_PER_MM, convex_intersection_area,
+                               flat_dimensions, interior_angle, intersect, line_through,
+                               rect_poly)
+
+
+@dataclass(frozen=True)
+class Thresholds:
+    content_fraction: float = 0.90
+    aspect_tolerance: float = 0.30
+    min_angle: float = 55.0
+    max_angle: float = 125.0
+    min_visible_edge: float = 0.25     # of min(frame width, frame height)
+    min_side_edge: float = 0.15        # of min(frame width, frame height)
+    max_side_divergence: float = 35.0  # degrees
+    seen_gap_mm: float = 10.0
+    default_margin_mm: float = 20.0
+    cut_text_words: int = 1
+
+
+THRESHOLDS = Thresholds()
+
+
+@dataclass(frozen=True)
+class PageCheck:
+    ok: bool
+    corners: tuple | None = None            # 4 (x, y) frame fractions, clockwise from nearest top-left
+    visible: tuple | None = None            # 4 bools, same order
+    inferred: bool = False
+    content_fraction: float | None = None
+    content_corners: tuple | None = None
+    cut_text: bool = False
+
+
+NOT_FOUND = PageCheck(ok=False)
+
+
+def _is_visible(point, width, height):
+    margin = max(3.0, BORDER_FRACTION * width)
+    return bool(margin <= point[0] <= width - 1 - margin and
+                margin <= point[1] <= height - 1 - margin)
+
+
+def _angles_ok(corners, thr):
+    return all(thr.min_angle <= interior_angle(corners[i - 1], corners[i], corners[(i + 1) % 4])
+               <= thr.max_angle for i in range(4))
+
+
+def _aspect_ok(corners, thr):
+    c = corners
+    across = (np.linalg.norm(c[1] - c[0]) + np.linalg.norm(c[2] - c[3])) / 2
+    down = (np.linalg.norm(c[2] - c[1]) + np.linalg.norm(c[3] - c[0])) / 2
+    if min(across, down) < 1e-6:
+        return False
+    ratio = max(across, down) / min(across, down)
+    target = A4_LONG_MM / A4_SHORT_MM
+    return abs(ratio - target) <= thr.aspect_tolerance * target
+
+
+def _two_corner_ok(corners, visible, size, detection, thr):
+    width, height = size
+    unit = min(width, height)
+    i = next(k for k in range(4) if visible[k] and visible[(k + 1) % 4])
+    a, z = corners[i], corners[(i + 1) % 4]
+    far_z, far_a = corners[(i + 2) % 4], corners[(i + 3) % 4]
+    if np.linalg.norm(z - a) < thr.min_visible_edge * unit:
+        return False
+    if detection.side_lengths and min(detection.side_lengths) < thr.min_side_edge * unit:
+        return False
+    d1, d2 = far_a - a, far_z - z
+    cosine = np.dot(d1, d2) / max(np.linalg.norm(d1) * np.linalg.norm(d2), 1e-9)
+    if np.degrees(np.arccos(np.clip(cosine, -1, 1))) > thr.max_side_divergence:
+        return False
+    cross = intersect(line_through(a, far_a), line_through(z, far_z))
+    return not (cross is not None and 0 <= cross[0] <= width and 0 <= cross[1] <= height)
+
+
+def _axis_extent(valid_fraction, ink_present, length, thr):
+    """Content extent (flat px) along one axis, or None when nothing of the page is in frame."""
+    valid = np.where(valid_fraction >= 0.5)[0]
+    if valid.size == 0:
+        return None
+    v_lo, v_hi = int(valid[0]), int(valid[-1] + 1)
+    default = thr.default_margin_mm * PX_PER_MM
+    ink = np.where(ink_present)[0]
+    if ink.size == 0:
+        return float(default), float(length - default)
+    i_lo, i_hi = int(ink[0]), int(ink[-1] + 1)
+    edge_tol, gap = 3 * PX_PER_MM, thr.seen_gap_mm * PX_PER_MM
+    lo_edge, hi_edge = v_lo <= edge_tol, v_hi >= length - edge_tol
+    lo_seen = lo_edge or (i_lo - v_lo) >= gap
+    hi_seen = hi_edge or (v_hi - i_hi) >= gap
+    lo = float(i_lo) if lo_seen else (float(length - i_hi) if hi_seen and hi_edge else float(default))
+    hi = float(i_hi) if hi_seen else (float(length - i_lo) if lo_seen and lo_edge else float(length - default))
+    if lo >= hi:
+        return float(default), float(length - default)
+    return lo, hi
+
+
+def measure_content(corners, ink, size, thr=THRESHOLDS):
+    """(content_fraction, content_corners_px) for ordered `corners` in working pixels."""
+    width, height = size
+    width_mm, height_mm = flat_dimensions(corners)
+    flat_w, flat_h = int(width_mm * PX_PER_MM), int(height_mm * PX_PER_MM)
+    destination = np.float32([[0, 0], [flat_w, 0], [flat_w, flat_h], [0, flat_h]])
+    matrix = cv2.getPerspectiveTransform(np.float32(corners), destination)
+    flat_ink = cv2.warpPerspective(ink * 255, matrix, (flat_w, flat_h), flags=cv2.INTER_NEAREST) > 0
+    valid = cv2.warpPerspective(np.full((height, width), 255, np.uint8), matrix, (flat_w, flat_h),
+                                flags=cv2.INTER_NEAREST) > 0
+    flat_ink &= valid
+    x_extent = _axis_extent(valid.mean(axis=0), flat_ink.sum(axis=0) >= 3, flat_w, thr)
+    y_extent = _axis_extent(valid.mean(axis=1), flat_ink.sum(axis=1) >= 3, flat_h, thr)
+    if x_extent is None or y_extent is None:
+        return 0.0, None
+    box = rect_poly(x_extent[0], y_extent[0], x_extent[1], y_extent[1])
+    frame = cv2.perspectiveTransform(np.float32([[[0, 0], [width, 0], [width, height], [0, height]]]),
+                                     matrix)[0]
+    area = float((x_extent[1] - x_extent[0]) * (y_extent[1] - y_extent[0]))
+    fraction = min(1.0, convex_intersection_area(frame, box) / area) if area > 0 else 0.0
+    back = cv2.perspectiveTransform(box.reshape(1, -1, 2), np.linalg.inv(matrix))[0]
+    return fraction, back
+
+
+def count_cut_words(ink, region):
+    """Word-sized ink clusters on the page that touch the frame border."""
+    inside = cv2.erode(region, ellipse_kernel(5))
+    marks = ((ink > 0) & (inside > 0)).astype(np.uint8)
+    marks = cv2.dilate(marks, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 3)))
+    edge = np.zeros_like(marks)
+    edge[:2, :] = edge[-2:, :] = 1
+    edge[:, :2] = edge[:, -2:] = 1
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(marks, connectivity=8)
+    touching = set(np.unique(labels[(edge > 0) & (marks > 0)])) - {0}
+    return sum(1 for index in touching if stats[index, cv2.CC_STAT_AREA] >= 30)
+
+
+def check_page(frame, thr=THRESHOLDS):
+    """Check a BGR or grayscale uint8 frame of any size."""
+    if not AVAILABLE:
+        return NOT_FOUND
+    detection = detect_page(frame)
+    if detection is None:
+        return NOT_FOUND
+    width, height = detection.size
+    corners = detection.corners
+    visible = tuple(_is_visible(c, width, height) for c in corners)
+    scale = np.array([width, height], float)
+    as_fractions = tuple((float(x), float(y)) for x, y in corners / scale)
+    adjacent = any(visible[i] and visible[(i + 1) % 4] for i in range(4))
+    plausible = adjacent and _angles_ok(corners, thr)
+    if plausible and sum(visible) >= 3:
+        plausible = _aspect_ok(corners, thr)
+    elif plausible:
+        plausible = _two_corner_ok(corners, visible, detection.size, detection, thr)
+    fraction, box = (0.0, None)
+    if plausible:
+        fraction, box = measure_content(corners, detection.ink, detection.size, thr)
+    cut = plausible and count_cut_words(detection.ink, detection.region) >= thr.cut_text_words
+    content_corners = (tuple((float(x), float(y)) for x, y in box / scale)
+                       if box is not None else None)
+    return PageCheck(
+        ok=bool(plausible and fraction >= thr.content_fraction and not cut),
+        corners=as_fractions, visible=visible, inferred=not all(visible),
+        content_fraction=float(fraction), content_corners=content_corners, cut_text=bool(cut))
+
+
+def check_page_png(data):
+    """Decode PNG/JPEG bytes once, at reduced size, then check."""
+    if not AVAILABLE:
+        return NOT_FOUND
+    frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_REDUCED_COLOR_2)
+    return NOT_FOUND if frame is None else check_page(frame)

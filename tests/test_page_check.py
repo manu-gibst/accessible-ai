@@ -1,0 +1,85 @@
+import dataclasses
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+import cv2
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from accessible_ai import page_check
+from accessible_ai.page_check import NOT_FOUND, check_page, check_page_png
+from page_synth import a4_quad, render_scene
+
+
+class VerdictTests(unittest.TestCase):
+    def test_full_page_passes_with_all_corners_visible(self):
+        result = check_page(render_scene(a4_quad((0.5, 0.45))))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.visible, (True, True, True, True))
+        self.assertFalse(result.inferred)
+        self.assertGreaterEqual(result.content_fraction, 0.99)
+        self.assertFalse(result.cut_text)
+
+    def test_lamp_vignette_and_rotated_pages_pass(self):
+        quad = a4_quad((0.5, 0.45))
+        for options in ({"background": "lamp"}, {"vignette": True}, {"rotate": 1}, {"rotate": 2}):
+            with self.subTest(options):
+                self.assertTrue(check_page(render_scene(quad, **options)).ok)
+
+    def test_corners_are_clockwise_from_the_corner_nearest_top_left(self):
+        corners = check_page(render_scene(a4_quad((0.5, 0.45)))).corners
+        (x0, y0), (x1, y1), (x2, y2), (x3, y3) = corners
+        self.assertLess(x0, x1)
+        self.assertLess(y1, y2)
+        self.assertLess(x3, x2)
+        self.assertLess(y0, y3)
+
+    def test_text_running_off_the_bottom_fails_even_with_two_corners_visible(self):
+        result = check_page(render_scene(a4_quad((0.5, 0.78)), lines=38))
+        self.assertFalse(result.ok)
+        self.assertEqual(result.visible, (True, True, False, False))
+        self.assertTrue(result.cut_text)
+
+    def test_text_that_ends_inside_the_frame_passes_with_the_page_running_off(self):
+        result = check_page(render_scene(a4_quad((0.5, 0.78)), lines=12))
+        self.assertTrue(result.ok)
+        self.assertFalse(result.cut_text)
+
+    def test_text_cut_at_the_side_fails(self):
+        result = check_page(render_scene(a4_quad((0.66, 0.60), angle=8)))
+        self.assertFalse(result.ok)
+        self.assertEqual(result.visible, (True, False, True, True))
+        self.assertTrue(result.cut_text)
+
+    def test_one_visible_corner_fails_without_corners(self):
+        result = check_page(render_scene(a4_quad((1.0, 1.05))))
+        self.assertFalse(result.ok)
+        self.assertIsNone(result.corners)
+
+    def test_no_page_fails(self):
+        nowhere = [(-5, -5), (-4, -5), (-4, -4), (-5, -4)]
+        self.assertEqual(check_page(render_scene(nowhere, background="clutter")), NOT_FOUND)
+
+    def test_png_bytes_give_the_same_verdict(self):
+        scene = render_scene(a4_quad((0.5, 0.45)))
+        encoded = cv2.imencode(".png", scene)[1].tobytes()
+        self.assertTrue(check_page_png(encoded).ok)
+        self.assertEqual(check_page_png(b"not an image"), NOT_FOUND)
+
+    def test_missing_opencv_disables_the_check_instead_of_crashing(self):
+        with mock.patch.object(page_check, "AVAILABLE", False):
+            self.assertEqual(check_page(render_scene(a4_quad((0.5, 0.45)))), NOT_FOUND)
+            self.assertEqual(check_page_png(b"anything"), NOT_FOUND)
+
+    def test_result_is_json_serializable(self):
+        result = check_page(render_scene(a4_quad((0.5, 0.45))))
+        decoded = json.loads(json.dumps(dataclasses.asdict(result)))
+        self.assertEqual(decoded["ok"], True)
+        self.assertEqual(len(decoded["corners"]), 4)
+
+
+if __name__ == "__main__":
+    unittest.main()
