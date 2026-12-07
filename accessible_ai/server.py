@@ -2,6 +2,7 @@ import asyncio
 import base64
 import binascii
 from contextlib import suppress
+from dataclasses import dataclass
 from http import HTTPStatus
 from html import escape
 import hmac
@@ -56,6 +57,15 @@ def preview_jpeg(normalized_image):
         return output.getvalue()
 
 
+@dataclass
+class StagedPhoto:
+    capture_id: int
+    image: bytes
+    thumbnail: bytes
+    owner: object
+    page: dict | None = None
+
+
 class Application:
     def __init__(self, state, provider, capture=None, prompt=DEFAULT_PROMPT, token="",
                  knowledge=None, manual_camera_submit=False, photos=None, whatsapp=None,
@@ -76,7 +86,7 @@ class Application:
         self.last_snapshot = None
         self.knowledge = knowledge if knowledge is not None else KnowledgeBase()
         self.manual_camera_submit = manual_camera_submit
-        self.staged_photo = None  # (capture_id, normalized PNG, preview JPEG, owner); never persisted.
+        self.staged_photo = None  # StagedPhoto; never persisted.
         self.active_camera_request = None  # (request_id, owner); may coexist with a staged photo.
         self.capture_id = 0
 
@@ -363,21 +373,21 @@ class Application:
                         if not isinstance(prompt, str) or len(prompt) > 8000:
                             raise ValueError("Instructions must be text under 8,000 characters.")
                         staged = self.staged_photo
-                        if not staged or message.get("capture_id") != staged[0]:
+                        if not staged or message.get("capture_id") != staged.capture_id:
                             raise ValueError("That camera photo is no longer available. Take another photo.")
                         if not self.state.begin():
                             raise ValueError("Finish or pause typing, or wait for the current request.")
                         request_id = self.state.snapshot()["request_id"]
-                        self.active_camera_request = (request_id, staged[3])
-                        await self.send_status(staged[3], json.dumps({
+                        self.active_camera_request = (request_id, staged.owner)
+                        await self.send_status(staged.owner, json.dumps({
                             "type": "camera_submitted", "request_id": request_id,
                         }))
                         self.staged_photo = None
                         self.job = asyncio.create_task(self.generate(
-                            staged[1], prompt or self.prompt, self.knowledge.snapshot,
+                            staged.image, prompt or self.prompt, self.knowledge.snapshot,
                             normalized=True))
                         await self.broadcast_preview_message({
-                            "type": "camera_submitted", "capture_id": staged[0],
+                            "type": "camera_submitted", "capture_id": staged.capture_id,
                             "request_id": request_id,
                         })
                         continue
@@ -385,13 +395,13 @@ class Application:
                         if not is_viewer:
                             raise ValueError("Only the app page can discard a camera photo.")
                         staged = self.staged_photo
-                        if not staged or message.get("capture_id") != staged[0]:
+                        if not staged or message.get("capture_id") != staged.capture_id:
                             raise ValueError("That camera photo is no longer available.")
                         self.staged_photo = None
                         await self.broadcast_preview_message({
-                            "type": "camera_discarded", "capture_id": staged[0],
+                            "type": "camera_discarded", "capture_id": staged.capture_id,
                         })
-                        await self.send_status(staged[3], json.dumps({
+                        await self.send_status(staged.owner, json.dumps({
                             "type": "error", "message": "Camera photo discarded",
                         }))
                         continue
@@ -436,19 +446,19 @@ class Application:
         if capture_id != self.capture_id:
             return
         replaced = self.staged_photo
-        self.staged_photo = (capture_id, image, thumbnail, owner)
-        if replaced and replaced[3] is not owner:
-            await self.send_status(replaced[3], json.dumps({
+        self.staged_photo = StagedPhoto(capture_id, image, thumbnail, owner)
+        if replaced and replaced.owner is not owner:
+            await self.send_status(replaced.owner, json.dumps({
                 "type": "error", "message": "Camera photo replaced by a new upload",
             }))
         await self.broadcast_preview_message(self.staged_preview_message())
 
     def staged_preview_message(self):
-        capture_id, _, thumbnail, _ = self.staged_photo
+        staged = self.staged_photo
         return {
-            "type": "image_preview", "staged": True, "capture_id": capture_id,
+            "type": "image_preview", "staged": True, "capture_id": staged.capture_id,
             "request_id": self.state.snapshot()["request_id"] + 1,
-            "data": base64.b64encode(thumbnail).decode("ascii"),
+            "data": base64.b64encode(staged.thumbnail).decode("ascii"),
         }
 
     async def send_staged_preview(self, websocket):
@@ -479,7 +489,7 @@ class Application:
             await asyncio.gather(*(self.send_status(client, snapshot) for client in clients))
 
     def status_clients(self):
-        waiting_camera = self.staged_photo[3] if self.staged_photo else None
+        waiting_camera = self.staged_photo.owner if self.staged_photo else None
         current_id = self.state.snapshot()["request_id"]
         return [client for client in self.clients
                 if client is not waiting_camera or self.active_camera_request ==

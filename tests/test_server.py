@@ -265,7 +265,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(second["capture_id"], first["capture_id"])
             with Image.open(BytesIO(base64.b64decode(second["data"]))) as preview:
                 self.assertEqual(preview.size, (16, 12))
-            self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+            self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
             self.claude.generate.assert_not_called()
 
     async def test_camera_can_stage_next_photo_while_previous_answer_generates(self):
@@ -309,13 +309,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                                              item["type"] == "image_preview" and
                                              item.get("capture_id") != first["capture_id"])
                 self.assertEqual(self.state.snapshot()["phase"], "generating")
-                self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+                self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
                 release.set()
                 ready = await receive_until(camera, lambda item:
                                             item.get("phase") == "ready" and
                                             item["request_id"] == 1)
                 self.assertEqual(ready["response"], "First answer")
-                self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+                self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
                 await viewer.send(json.dumps({
                     "type": "submit_camera", "capture_id": second["capture_id"],
                 }))
