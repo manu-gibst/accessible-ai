@@ -72,6 +72,12 @@ class Claude:
             output = stdout.decode("utf-8", errors="replace").strip()
             if process.returncode:
                 detail = output or stderr.decode("utf-8", errors="replace")
+                try:
+                    parsed = json.loads(output)
+                    if isinstance(parsed, dict) and parsed.get("result"):
+                        detail = str(parsed["result"])
+                except json.JSONDecodeError:
+                    pass
                 raise RuntimeError(f"Claude Code failed: {detail[:1500]}")
             try:
                 result = json.loads(output)

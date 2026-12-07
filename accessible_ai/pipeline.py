@@ -63,6 +63,10 @@ class Codex:
                 detail = stderr.decode("utf-8", errors="replace") or stdout.decode("utf-8", errors="replace")
                 if re.search(r'"code"\s*:\s*"model_not_found"', detail):
                     raise RuntimeError(f"Codex model {model} is unavailable for this account. Choose a supported model.")
+                # Codex prints its reason as "ERROR: ..." lines on stderr; show it, never the prompt or image.
+                reasons = re.findall(r"^ERROR:\s*(.+(?:\n(?!ERROR:).+)?)", detail, re.MULTILINE)
+                if reasons:
+                    raise RuntimeError(f"Codex failed: {' '.join(reasons[-1].split())[:300]}")
                 raise RuntimeError(f"Codex request failed (exit code {process.returncode}). Check model access and authentication.")
             answer = answer_path.read_text(encoding="utf-8").strip() if answer_path.is_file() else ""
             if not answer:

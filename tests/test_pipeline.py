@@ -36,6 +36,19 @@ class CodexTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("Private question", str(result.exception))
         self.assertNotIn("ERROR:", str(result.exception))
 
+    async def test_usage_limit_reason_is_shown_without_the_prompt(self):
+        process = Mock(returncode=1)
+        process.communicate = AsyncMock(return_value=(b"", (
+            b"user\nPrivate question from the photo\n"
+            b"ERROR: You've hit your usage limit. Try again at\nDec 12th, 2026 3:54 PM.\n"
+        )))
+        with patch("accessible_ai.pipeline.find_codex", return_value=["codex.exe"]), patch(
+            "asyncio.create_subprocess_exec", new=AsyncMock(return_value=process)
+        ):
+            with self.assertRaisesRegex(RuntimeError, "usage limit.*Dec 12th") as result:
+                await Codex().ask(b"image", "Private question from the photo", "gpt-6-sol")
+        self.assertNotIn("Private question", str(result.exception))
+
     async def test_image_and_model_passed_to_codex(self):
         process = Mock(returncode=0)
 
