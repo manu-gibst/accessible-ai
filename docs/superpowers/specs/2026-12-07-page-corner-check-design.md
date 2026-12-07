@@ -61,12 +61,11 @@ Corners are returned **clockwise starting from the corner nearest the frame's to
 |---|---|---|
 | `b91ec9f9` | 2 (top pair); bottom pair inferred, text ends in frame | pass |
 | `46d63062`, `162ef2ea`, `fef67eee`, `5f977501` | 2-3 measured by the detector; the others out of view where seen edges meet | pass |
-| `97aeb0b5` | 1 (top-left); bottom-left out of view where seen edges meet; right pair off frame | labeled pass, **fails the gate**: see below |
-| `9c72d8d0`, `be1745c1` | 1 | fail (gate) |
+| `9c72d8d0`, `be1745c1`, `97aeb0b5` | 1 | fail (gate) |
 | `6bc0667b` | handwritten card, no reliable page | fail (accepted) |
 | `203fc1c7`, `a14d2e4f`, `adf35de0`, `d9db4911` | no paper | fail |
 
-**Benchmark result after tuning (Task 6): 12/13.** The one mismatch is `97aeb0b5`. It and `be1745c1` (labeled bad) show the same page from nearly the same position: one visible corner (top-left), the left edge leaving the frame halfway down, the bottom edge crossing the frame, the right side off frame. `be1745c1` is the sharper of the two and has *less* text cut (its right-most word is whole; in `97aeb0b5` it is cut). No framing rule that is monotonic in how much of the page or text is in view can pass `97aeb0b5` and fail `be1745c1`, so one of the two labels needs a second look (or the label reflects something other than framing, for example blur, which is out of scope here). Both fail the two-adjacent-visible-corners gate today. Letting one visible corner plus one measured out-of-view neighbour pass the gate does not help: both then fail the content fraction (0.66 and 0.64).
+**Benchmark result after tuning (Task 6): 13/13** (5 good, 8 bad). During tuning `97aeb0b5` was labeled good, but it and `be1745c1` (labeled bad) show the same page from nearly the same position: one visible corner (top-left), the right side off frame, and `be1745c1` even has less text cut. The user relabeled `97aeb0b5` as bad; both now fail the two-adjacent-visible-corners gate.
 
 ## Module contract
 
@@ -102,7 +101,9 @@ def check_page_png(data: bytes) -> PageCheck: ...             # decodes once wit
 6. **Corners** are intersections of consecutive page edges: at their shared vertex when both are in view, or out of view where an edge leaving the frame and the next edge entering it meet (only if they meet beyond the frame-border points, within one frame size, at 50-130°). With two or three corners in a row and the rest not measurable, the remaining corners come from the A4 prior (two corners) or a parallelogram (three). Visible vs. outside is decided afterwards.
 7. **Gate and plausibility checks**, then **flatten, content box, content fraction, cut-text guard**, then the verdict.
 
-State of the prototype (throwaway scripts, not in the repo): steps 1-3 and a global-tone version of steps 4-5 find a plausible four-edge page on about 6 of 9 paper photos. Known failures: the dim vignetted photo (needs the adaptive growth), outlines inset from the real edge (needs snapping), and a bright monitor next to the page. Steps 6-7 are not yet built.
+State after Task 6: steps 1-7 are built in `accessible_ai/page_detect.py` and `page_check.py` and give 13/13 on the benchmark. Not built: snapping each edge to the nearest brightness step (outlines can sit a few pixels inside the real edge). Known weak spot: a corner just inside the frame whose edge leaves the frame soon after gives a short, noisy edge direction, so the out-of-view corner beyond it can be far off.
+
+Timing on the 13 benchmark photos (1152 × 2048 JPEG; Windows dev laptop; median of 5 runs per photo, timings vary by about 30 % between runs): `check_page` on the decoded frame, median 100 ms, max 192 ms; `check_page_png` from the JPEG bytes, median 114 ms, max 225 ms. That is **over the 100 ms budget** for about half the photos. Most of the time goes to the region growth (morphology, connected components, the seeded flood fills); speeding it up is open.
 
 ### Fallbacks (only if the benchmark requires them)
 
@@ -184,5 +185,5 @@ Consistent with `AGENTS.md`: no image bytes or detection output in logs beyond t
 ## Open items for the plan
 
 - **Tolerances after Task 6** (set on 13 photos, so provisional until the ~40-photo benchmark): content fraction ≥ 0.90 (good photos measure 0.93-1.00); default margin 20 mm; blank-paper distance for a seen text end 10 mm; visible-corner margin 1.2 % of the frame width (min 3 px); A4 aspect tolerance ±30 %; corner angles 55-125°; two-corner checks: visible edge ≥ 25 % and side edges ≥ 15 % of the smaller frame dimension, side divergence ≤ 35°; cut-text guard: text on ≥ 6 % of one frame side's length; text clearance from the page outline 12 px; paper saturation ≤ 60 (HSV, 0-255); paper tone spread ≤ 0.25; Canny walls 20/50; hull simplification 0.5 % of the perimeter. Unchanged from the plan except the guard, which was redefined (it did not survive unchanged: see the content box section), and the detection constants that are new.
-- **Label conflict:** `97aeb0b5` (good) versus `be1745c1` (bad), see the benchmark result above. Needs the user's decision before the bar of "every verdict matches its label" can be met.
+- Bring the check within the 100 ms budget (see the timing under the detection pipeline).
 - Whether the live-feed threshold differs from the staged-photo threshold (depends on the XIAO crop check).

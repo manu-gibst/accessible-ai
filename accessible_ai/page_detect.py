@@ -18,6 +18,12 @@ EDGE_LOW, EDGE_HIGH = 20, 50  # Canny thresholds for the edges that bound the pa
 MIN_CORNER_ANGLE, MAX_CORNER_ANGLE = 50.0, 130.0
 STRAIGHT_ANGLE = 140.0        # hull vertices flatter than this are not corners
 HULL_EPSILON = 0.005          # hull simplification, as a fraction of its perimeter
+SEED_TONE = 0.15              # flood seeds lie within this fraction of the paper tone
+SEED_SPACING = 16             # px between flood seeds (working size)
+FIT_TOLERANCE = 0.01          # outline points this close to an edge (fraction of width) are fitted
+FIT_TRIM_PX, FIT_TRIM = 10.0, 0.15  # edge ends left out of the fit: min(px, fraction of length)
+FIT_MIN_POINTS = 8            # fewer outline points: keep the hull edge as it is
+CORNER_SNAP = 0.03            # fitted corner may move this far from the hull vertex (fraction of width)
 A4_RATIO = 297.0 / 210.0
 
 
@@ -109,8 +115,8 @@ def find_page_region(gray, scale, saturation=None):
     flags = 4 | cv2.FLOODFILL_MASK_ONLY | (255 << 8)
     # Seed from paper between the text lines all over the body: edges around the text can
     # wall off a single seed in a small pocket.
-    seeds = paper_pixels & ~barrier & (np.abs(paper.astype(np.float32) - tone) < 0.15 * tone)
-    step = max(4, _odd(16 * scale))
+    seeds = paper_pixels & ~barrier & (np.abs(paper.astype(np.float32) - tone) < SEED_TONE * tone)
+    step = max(4, _odd(SEED_SPACING * scale))
     for sy, sx in np.argwhere(seeds[::step, ::step]) * step:
         if flood_mask[sy + 1, sx + 1] == 0:
             cv2.floodFill(paper, flood_mask, (int(sx), int(sy)), 0,
@@ -216,12 +222,12 @@ def _fit_edge(outline, p, q, width, height):
     across = np.array([-along[1], along[0]])
     offset = outline - p
     t, distance = offset @ along, np.abs(offset @ across)
-    trim = min(10.0, 0.15 * length)
+    trim = min(FIT_TRIM_PX, FIT_TRIM * length)
     margin = 2 * max(3.0, BORDER_FRACTION * width)
-    keep = ((distance <= max(3.0, 0.01 * width)) & (t >= trim) & (t <= length - trim) &
+    keep = ((distance <= max(3.0, FIT_TOLERANCE * width)) & (t >= trim) & (t <= length - trim) &
             (outline[:, 0] > margin) & (outline[:, 0] < width - 1 - margin) &
             (outline[:, 1] > margin) & (outline[:, 1] < height - 1 - margin))
-    if keep.sum() < 8:
+    if keep.sum() < FIT_MIN_POINTS:
         return p, q
     vx, vy, x0, y0 = cv2.fitLine(outline[keep].astype(np.float32), cv2.DIST_HUBER, 0, 0.01, 0.01).ravel()
     direction, origin = np.array([vx, vy], float), np.array([x0, y0], float)
@@ -296,7 +302,7 @@ def detect_page(frame):
         j = edges[(k + 1) % len(edges)]
         if j == (i + 1) % n:
             corner = intersect(line_through(*fitted[i]), line_through(*fitted[j]))
-            near = corner is not None and np.linalg.norm(corner - poly[j]) <= 0.03 * width
+            near = corner is not None and np.linalg.norm(corner - poly[j]) <= CORNER_SNAP * width
             found_corners.append(corner if near else poly[j])
         else:
             found_corners.append(_off_frame_corner(*fitted[i], *fitted[j], width, height))
