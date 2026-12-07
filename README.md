@@ -46,6 +46,18 @@ Only one response is active. New requests are rejected during generation or typi
 
 The answer renderer is bundled locally with the page. After changing `deploy/answer-renderer.js` or its dependencies, run `npm install` and `npm run build:renderer` in `deploy/` before serving or deploying the page. The generated files live under `accessible_ai/web/vendor/`.
 
+## ClearLens interface
+
+The app page at `/` is the ClearLens AI interface (`web-ui/`): a camera screen with live preview and a thumb-zone row, All AI Chats, and Settings. Everything on it is connected to the PC app:
+
+- **Camera** shows the live stream of the source chosen in Settings (wearable, another phone, or this device's camera). **Snap** captures from the phone or device camera; the wearable uses its own button. **Load Image** adds pictures from this device. Pictures wait on the PC as the collected count; tap the thumbnail to send them to AI, one photo per chat. **Clear** discards them.
+- **All AI Chats** are the PC's gallery photos that were sent to AI. Opening one shows the photo and its answer; **Delete** removes it from the PC.
+- **Settings** manages the camera source (with the other-phone link), WhatsApp recipients, and the knowledge base (an upload replaces it).
+
+Some parts of the design have no backend yet and appear disabled with an "Unimplemented" badge: Image Reviewer, text-only chats, follow-up questions, one answer for several images, and removing a single knowledge document. List them with `grep -rn "UNIMPLEMENTED" web-ui`. The previous page remains at `/classic`.
+
+To change the interface, edit `web-ui/` and run `npm ci && npm run build` there. The built files are committed under `accessible_ai/web/`, so running the app needs no Node.
+
 ## Options
 
 ```powershell

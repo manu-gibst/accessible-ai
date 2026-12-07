@@ -561,9 +561,24 @@ class Application:
         if path in {"/", "/index.html"}:
             file = web_root / "index.html"
             content_type = "text/html; charset=utf-8"
+        elif path in {"/classic", "/classic.html"}:
+            # The original single-file page, kept as a fallback to the ClearLens UI.
+            file = web_root / "classic.html"
+            content_type = "text/html; charset=utf-8"
         elif path == "/phone-camera.html":
             file = web_root / "phone-camera.html"
             content_type = "text/html; charset=utf-8"
+        elif path.startswith("/_next/"):
+            # Static files built from web-ui/ (see web-ui/package.json).
+            file = (web_root / path.lstrip("/")).resolve()
+            if not file.is_relative_to((web_root / "_next").resolve()) or not file.is_file():
+                return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
+            content_type = {
+                ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+                ".woff2": "font/woff2", ".woff": "font/woff",
+            }.get(file.suffix)
+            if content_type is None:
+                return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
         elif path.startswith("/vendor/"):
             file = (web_root / path.lstrip("/")).resolve()
             if not file.is_relative_to((web_root / "vendor").resolve()) or not file.is_file():

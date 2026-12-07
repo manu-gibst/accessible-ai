@@ -2,6 +2,7 @@ import asyncio
 import base64
 from io import BytesIO
 import json
+import re
 import tempfile
 import unittest
 from unittest.mock import AsyncMock
@@ -40,13 +41,34 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         if self.app.job:
             await self.app.job
 
-    async def test_http_page_is_served_without_pairing_controls(self):
+    async def test_classic_page_is_served_without_pairing_controls(self):
         async with httpx.AsyncClient() as client:
-            response = await client.get(f"http://127.0.0.1:{self.port}/")
+            response = await client.get(f"http://127.0.0.1:{self.port}/classic")
             self.assertEqual(response.status_code, 200)
             self.assertIn("Take a photo", response.text)
             self.assertNotIn("Pairing token", response.text)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    async def test_clearlens_page_and_its_static_files_are_served(self):
+        async with httpx.AsyncClient() as client:
+            page = await client.get(f"http://127.0.0.1:{self.port}/")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("ClearLens AI", page.text)
+            self.assertNotIn("Pairing token", page.text)
+            script = re.search(r'src="(/_next/static/[^"]+\.js)"', page.text).group(1)
+            asset = await client.get(f"http://127.0.0.1:{self.port}{script}")
+            self.assertEqual(asset.status_code, 200)
+            self.assertTrue(asset.headers["Content-Type"].startswith("text/javascript"))
+            missing = await client.get(f"http://127.0.0.1:{self.port}/_next/missing.js")
+            self.assertEqual(missing.status_code, 404)
+        # Send literal ../ segments, which an HTTP client library would normalize away.
+        for path in ("/_next/../classic.html", "/_next/static/../../classic.html"):
+            reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+            writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+            await writer.drain()
+            status_line = (await reader.readline()).decode()
+            writer.close()
+            self.assertIn(" 404 ", status_line, path)
 
     async def test_socket_connects_without_pairing(self):
         async with connect(self.url) as websocket:

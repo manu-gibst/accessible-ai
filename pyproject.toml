@@ -16,7 +16,7 @@ test = ["httpx>=0.28,<1", "playwright>=1.50,<2"]
 accessible-ai = "accessible_ai.__main__:main"
 
 [tool.setuptools.package-data]
-accessible_ai = ["web/*.html"]
+accessible_ai = ["web/*.html", "web/_next/**/*", "web/vendor/**/*"]
 
 [tool.setuptools.packages.find]
 include = ["accessible_ai*"]

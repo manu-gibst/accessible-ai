@@ -65,7 +65,7 @@ class BrowserTests(unittest.TestCase):
         else:
             raise RuntimeError("Demo application did not start within 15 seconds")
         token = os.environ.get("ACCESSIBLE_AI_TOKEN", "")
-        cls.base_url = f"http://127.0.0.1:{port}/" + (
+        cls.base_url = f"http://127.0.0.1:{port}/classic" + (
             f"?token={quote(token)}" if token else ""
         )
         cls.playwright = sync_playwright().start()

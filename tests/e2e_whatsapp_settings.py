@@ -73,7 +73,7 @@ def main():
                 browser = playwright.chromium.launch(channel='msedge', headless=True)
                 try:
                     page = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
-                    page.goto(f'http://127.0.0.1:{port}/?token=test-token-123456789')
+                    page.goto(f'http://127.0.0.1:{port}/classic?token=test-token-123456789')
                     expect(page.locator('#connection')).to_have_text('Connected')
                     page.locator('#settings-toggle').click()
                     expect(page.locator('#whatsapp-save')).to_be_enabled()
