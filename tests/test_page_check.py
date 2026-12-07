@@ -49,10 +49,31 @@ class VerdictTests(unittest.TestCase):
         self.assertFalse(result.cut_text)
 
     def test_text_cut_at_the_side_fails(self):
-        result = check_page(render_scene(a4_quad((0.66, 0.60), angle=8)))
+        # The right end of every long line is outside the frame.
+        result = check_page(render_scene(a4_quad((0.80, 0.45))))
         self.assertFalse(result.ok)
-        self.assertEqual(result.visible, (True, False, True, True))
+        self.assertEqual(result.visible, (True, False, False, True))
+        self.assertLess(result.content_fraction, 0.90)
+
+    def test_line_starts_cut_at_the_left_fail(self):
+        # Every line starts at the left margin, so a left cut chops a column of lines.
+        result = check_page(render_scene(a4_quad((0.22, 0.45))))
+        self.assertFalse(result.ok)
         self.assertTrue(result.cut_text)
+
+    def test_blank_margin_off_the_side_passes(self):
+        # Only the blank right margin and one corner are out of view; all text is seen.
+        # Regression: the dark wedge where the page edge leaves the frame counted as cut text.
+        result = check_page(render_scene(a4_quad((0.66, 0.60), angle=8)))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.visible, (True, False, True, True))
+        self.assertFalse(result.cut_text)
+
+    def test_perspective_page_with_both_bottom_corners_out_of_view_passes(self):
+        quad = [(0.22, 0.30), (0.86, 0.32), (1.25, 0.95), (-0.25, 0.92)]
+        result = check_page(render_scene(quad, lines=20))
+        self.assertTrue(result.ok)
+        self.assertEqual(result.visible, (True, True, False, False))
 
     def test_one_visible_corner_fails_without_corners(self):
         result = check_page(render_scene(a4_quad((1.0, 1.05))))

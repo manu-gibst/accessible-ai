@@ -24,14 +24,14 @@ A photo **passes** when all of these hold:
 2. **Gate: at least two adjacent corners are visible**, i.e. one complete page edge is in view. A corner is *visible* if it lies inside the frame with a margin of about 1 % of the frame size; otherwise it is *inferred*. With one visible corner or none, the page cannot be mapped reliably, so the check fails rather than guesses.
 3. **The page fit is plausible** (below).
 4. **Content fraction ≥ 0.90.** The share of the page's *content box* that lies inside the frame, measured in millimetres on the flattened A4 page (below).
-5. **No cut-text guard hit.** Ink must not touch the frame border inside the part of the content box that is cut off (below).
+5. **No cut-text guard hit.** Text must not run off the frame along a stretch of the frame border inside the content box (below; amended after the benchmark).
 
 The 0.90 threshold, the margins and the guard tolerance are set from the benchmark. This replaces the earlier "two corners plus text body inside frame" formulation; the gate in 2 stays because the flat-page mapping needs it.
 
 ### Plausibility checks (check 3)
 
-- **Four corners available** (all visible, or three visible plus one by line intersection): unwarp the quad and require an aspect ratio near 1 : 1.414 (either orientation) and every interior angle between about 55° and 125°.
-- **Exactly two adjacent corners visible:** the page height is not measured, so the A4 aspect check cannot run. Instead require all of:
+- **Four corners available** (visible, or out of view where two page edges seen in the frame meet when continued past the frame border; at least two adjacent ones visible): require an aspect ratio near 1 : 1.414 (either orientation) and every interior angle between about 55° and 125°. *Amended after the benchmark:* originally "three visible plus one by line intersection"; `fef67eee` shows two visible top corners while both bottom corners are out of view but the bottom edge crosses the frame, so the bottom corners are measured, not guessed.
+- **Exactly two adjacent corners visible and the far pair not measurable** (the far pair is placed by the A4 prior): the page height is not measured, so the A4 aspect check cannot run. Instead require all of:
   - the visible edge is at least 25 % of the frame's matching dimension;
   - both side edges leaving the two corners exist as fitted lines of at least 15 % of the frame's matching dimension, and lie on the boundary of the detected page region (not on stray bright edges);
   - the interior angles at the two visible corners are within 55°-125°;
@@ -45,10 +45,11 @@ All geometry is in the page's own millimetres, not image pixels, because in pixe
 1. **Flatten.** `cv2.getPerspectiveTransform` maps the four corners (inferred ones included) to a flat 210 × 297 mm A4 page. For two visible corners, the inferred pair lies along the side edges at the A4 height for the observed edge length (weak-perspective approximation).
 2. **Build the content box** on the flat page from the ink mask (warp the frame flat with `cv2.warpPerspective`), per side:
    - **Side whose text start/end is seen:** use the measured text extent. For a side the frame cuts off, the text end counts as *seen* when blank paper of at least about 10 mm separates the last ink from the frame border. `b91ec9f9` relies on this: the page runs off the bottom of the frame but the text ends before it, so its content box ends inside the frame and the photo passes.
-   - **Side where ink reaches the frame border:** the text end cannot be seen. Use the margin measured on the opposite side if that side is visible, otherwise a default margin of about 20 mm.
+   - **Side where ink reaches the frame border:** the text end cannot be seen. Use the margin measured on the opposite side if that side is visible, otherwise a default margin of about 20 mm. The box always contains all the ink that is seen, even where it reaches past that assumed margin.
+   - Ink within about 12 px (working size) of the page outline, including its out-of-view part, is not text: where a page edge leaves the frame or runs along the frame border, the dark sliver between edge and border looks like ink. It is ignored for the content box and the guard.
 3. **Content fraction.** Map the frame rectangle onto the flat page with the inverse transform, intersect it with the content box using `cv2.intersectConvexConvex`:
    `content_fraction = area(content box ∩ frame) / area(content box)`.
-4. **Cut-text guard.** If ink touches the frame border in a region where the content box is cut off, a line of text is chopped. This fails the photo even when the fraction is ≥ 0.90. Evaluated on text lines or the dense text body, not on every dark pixel, because raw border-ink counts were noisy in the prototype (good photos had 1-5 hits). It is validated on the benchmark: if it contradicts a good label it is loosened, and the spec amended before planning continues.
+4. **Cut-text guard (amended after the benchmark).** Only the frame border next to the content box counts. The guard fires when text ink touches at least 6 % of the length of one frame side there: a text line chopped lengthwise (text running off the top or bottom of a portrait page) or a column of chopped line starts. This fails the photo even when the fraction is ≥ 0.90. The original rule ("any word-sized ink cluster touching the border") fired on five of the six good photos. Most hits were the dark sliver where a page edge leaves the frame; the rest were one or two real line *ends* touching a side border (`5f977501`, `fef67eee`, `162ef2ea`: at most 3 % of the side). A few line ends at a side border are therefore left to the content fraction.
 
 ### Corner order
 
@@ -59,10 +60,13 @@ Corners are returned **clockwise starting from the corner nearest the frame's to
 | Photo | Visible corners | Verdict |
 |---|---|---|
 | `b91ec9f9` | 2 (top pair); bottom pair inferred, text ends in frame | pass |
-| `46d63062`, `162ef2ea`, `97aeb0b5`, `fef67eee`, `5f977501` | 3-4 | pass |
+| `46d63062`, `162ef2ea`, `fef67eee`, `5f977501` | 2-3 measured by the detector; the others out of view where seen edges meet | pass |
+| `97aeb0b5` | 1 (top-left); bottom-left out of view where seen edges meet; right pair off frame | labeled pass, **fails the gate**: see below |
 | `9c72d8d0`, `be1745c1` | 1 | fail (gate) |
 | `6bc0667b` | handwritten card, no reliable page | fail (accepted) |
 | `203fc1c7`, `a14d2e4f`, `adf35de0`, `d9db4911` | no paper | fail |
+
+**Benchmark result after tuning (Task 6): 12/13.** The one mismatch is `97aeb0b5`. It and `be1745c1` (labeled bad) show the same page from nearly the same position: one visible corner (top-left), the left edge leaving the frame halfway down, the bottom edge crossing the frame, the right side off frame. `be1745c1` is the sharper of the two and has *less* text cut (its right-most word is whole; in `97aeb0b5` it is cut). No framing rule that is monotonic in how much of the page or text is in view can pass `97aeb0b5` and fail `be1745c1`, so one of the two labels needs a second look (or the label reflects something other than framing, for example blur, which is out of scope here). Both fail the two-adjacent-visible-corners gate today. Letting one visible corner plus one measured out-of-view neighbour pass the gate does not help: both then fail the content fraction (0.66 and 0.64).
 
 ## Module contract
 
@@ -93,9 +97,9 @@ def check_page_png(data: bytes) -> PageCheck: ...             # decodes once wit
 1. **Downscale** to about 576 px wide.
 2. **Find the text body.** Mark ink as pixels darker than their local median background; dilate and keep the largest dense blob. This anchors "page" to printed content and keeps lamps, monitors and walls out of it.
 3. **Sample paper tone** from non-ink pixels inside the body.
-4. **Grow the page region** outward from the body over pixels whose tone is close to the local paper tone with low saturation. Follow slow brightness falloff (vignette, uneven light) but stop at sharp steps. This is the planned fix for `5f977501`, where the far end of the page is darker than a single global tone allows. Clean with morphological close/open.
-5. **Fit four edges.** Convex hull of the region boundary; drop boundary stretches lying on the frame border; fit four straight lines; snap each to the strongest nearby brightness step so outlines are not inset.
-6. **Corners** are intersections of adjacent lines; mark visible vs. outside.
+4. **Grow the page region** outward from the body over pixels whose tone is close to the local paper tone with low saturation. Follow slow brightness falloff (vignette, uneven light) but stop at sharp steps. This is the planned fix for `5f977501`, where the far end of the page is darker than a single global tone allows. Clean with morphological close/open. As built: flood fill with a small per-pixel step from seeds spread over the paper between the text lines; Canny edges act as walls, so the region cannot creep around a page edge into a wall or ceiling of nearly the paper's tone; pixels with HSV saturation above 60 are excluded (skin, wood), and a body whose paper is that saturated is not a page; after the opening, the page corners it rounded off are restored from the unopened region; a region whose tone spread (interquartile range / median) exceeds 0.25 spans several surfaces and is rejected.
+5. **Fit the edges.** Convex hull of the region boundary; hull edges lying along one side of the frame border are not page edges; each page edge is refitted as a straight line to the region outline along it (ends and the frame border excluded). Not built: snapping to the strongest nearby brightness step.
+6. **Corners** are intersections of consecutive page edges: at their shared vertex when both are in view, or out of view where an edge leaving the frame and the next edge entering it meet (only if they meet beyond the frame-border points, within one frame size, at 50-130°). With two or three corners in a row and the rest not measurable, the remaining corners come from the A4 prior (two corners) or a parallelogram (three). Visible vs. outside is decided afterwards.
 7. **Gate and plausibility checks**, then **flatten, content box, content fraction, cut-text guard**, then the verdict.
 
 State of the prototype (throwaway scripts, not in the repo): steps 1-3 and a global-tone version of steps 4-5 find a plausible four-edge page on about 6 of 9 paper photos. Known failures: the dim vignetted photo (needs the adaptive growth), outlines inset from the real edge (needs snapping), and a bright monitor next to the page. Steps 6-7 are not yet built.
@@ -179,6 +183,6 @@ Consistent with `AGENTS.md`: no image bytes or detection output in logs beyond t
 
 ## Open items for the plan
 
-- Exact tolerances, all set from the benchmark: content-fraction threshold (starting at 0.90), default margin (about 20 mm), blank-paper distance for a seen text end (about 10 mm), visible-corner margin, A4 aspect tolerance, minimum edge lengths, convergence angle, cut-text guard tolerance.
-- Whether the cut-text guard survives the benchmark unchanged.
+- **Tolerances after Task 6** (set on 13 photos, so provisional until the ~40-photo benchmark): content fraction ≥ 0.90 (good photos measure 0.93-1.00); default margin 20 mm; blank-paper distance for a seen text end 10 mm; visible-corner margin 1.2 % of the frame width (min 3 px); A4 aspect tolerance ±30 %; corner angles 55-125°; two-corner checks: visible edge ≥ 25 % and side edges ≥ 15 % of the smaller frame dimension, side divergence ≤ 35°; cut-text guard: text on ≥ 6 % of one frame side's length; text clearance from the page outline 12 px; paper saturation ≤ 60 (HSV, 0-255); paper tone spread ≤ 0.25; Canny walls 20/50; hull simplification 0.5 % of the perimeter. Unchanged from the plan except the guard, which was redefined (it did not survive unchanged: see the content box section), and the detection constants that are new.
+- **Label conflict:** `97aeb0b5` (good) versus `be1745c1` (bad), see the benchmark result above. Needs the user's decision before the bar of "every verdict matches its label" can be met.
 - Whether the live-feed threshold differs from the staged-photo threshold (depends on the XIAO crop check).

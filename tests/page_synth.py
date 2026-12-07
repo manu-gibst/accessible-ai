@@ -5,10 +5,10 @@ import numpy as np
 PX_PER_MM = 3
 
 
-def flat_page(seed=0, lines=38, margin_mm=20):
+def flat_page(seed=0, lines=38, margin_mm=20, paper=(238, 238, 238)):
     rng = np.random.default_rng(seed)
     w, h = 210 * PX_PER_MM, 297 * PX_PER_MM
-    page = np.full((h, w, 3), 238, np.uint8)
+    page = np.full((h, w, 3), paper, np.uint8)
     y = margin_mm * PX_PER_MM + 14
     letters = list("abcdefghilmnoprstu")
     for _ in range(lines):
@@ -23,11 +23,14 @@ def flat_page(seed=0, lines=38, margin_mm=20):
 
 
 def render_scene(corners, size=(576, 1024), background="plain", vignette=False,
-                 seed=0, lines=38, rotate=0):
+                 seed=0, lines=38, rotate=0, paper=(238, 238, 238)):
     """corners: 4 (x, y) frame fractions for the flat page's TL, TR, BR, BL.
-    rotate: number of 90-degree turns applied to the flat page first."""
+    rotate: number of 90-degree turns applied to the flat page first.
+    background: plain, lamp, screen, clutter, or wall (a bright wall of almost the
+    paper's tone above the frame's middle).
+    paper: BGR colour of the sheet."""
     w, h = size
-    page = np.rot90(flat_page(seed, lines), rotate).copy()
+    page = np.rot90(flat_page(seed, lines, paper=paper), rotate).copy()
     ph, pw = page.shape[:2]
     src = np.float32([[0, 0], [pw, 0], [pw, ph], [0, ph]])
     dst = np.float32([[x * w, y * h] for x, y in corners])
@@ -42,6 +45,8 @@ def render_scene(corners, size=(576, 1024), background="plain", vignette=False,
     elif background == "clutter":
         cv2.rectangle(bg, (60, 200), (400, 520), (170, 150, 130), -1)
         cv2.rectangle(bg, (100, 600), (300, 760), (90, 90, 90), -1)
+    elif background == "wall":
+        bg[: h // 2] = 226
     warped = cv2.warpPerspective(page, matrix, (w, h), flags=cv2.INTER_LINEAR)
     mask = cv2.warpPerspective(np.full((ph, pw), 255, np.uint8), matrix, (w, h))
     scene = np.where(mask[..., None] > 0, warped, bg).astype(np.float32)

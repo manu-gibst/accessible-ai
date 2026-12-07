@@ -27,10 +27,11 @@ class Thresholds:
     max_side_divergence: float = 35.0  # degrees
     seen_gap_mm: float = 10.0
     default_margin_mm: float = 20.0
-    cut_text_words: int = 1
+    cut_text_cover: float = 0.06       # of a frame side's length
 
 
 THRESHOLDS = Thresholds()
+PAGE_EDGE_CLEARANCE = 12   # px (working size); ink this close to the page outline is not text
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,8 @@ def _axis_extent(valid_fraction, ink_present, length, thr):
     hi_seen = hi_edge or (v_hi - i_hi) >= gap
     lo = float(i_lo) if lo_seen else (float(length - i_hi) if hi_seen and hi_edge else float(default))
     hi = float(i_hi) if hi_seen else (float(length - i_lo) if lo_seen and lo_edge else float(length - default))
+    # The content box always holds the ink that is seen, even past an assumed margin.
+    lo, hi = min(lo, float(i_lo)), max(hi, float(i_hi))
     if lo >= hi:
         return float(default), float(length - default)
     return lo, hi
@@ -133,17 +136,36 @@ def measure_content(corners, ink, size, thr=THRESHOLDS):
     return fraction, back
 
 
-def count_cut_words(ink, region):
-    """Word-sized ink clusters on the page that touch the frame border."""
+def text_ink(ink, corners):
+    """Ink without the band along the page outline (also its out-of-view part).
+
+    Where a page edge leaves the frame or runs close to the frame border, the dark sliver
+    between page edge and frame border looks like ink; text keeps a margin from the edge.
+    """
+    outline = np.zeros_like(ink)
+    cv2.polylines(outline, [np.round(corners).astype(np.int32)], True, 1,
+                  thickness=2 * PAGE_EDGE_CLEARANCE + 1)
+    return ink * (outline == 0)
+
+
+def cut_text_cover(ink, region, box=None):
+    """Largest share of one frame side that text ink touches inside the content box.
+
+    A text line that the frame chops lengthwise (running off the top or bottom of a
+    portrait page) covers a long stretch of the frame border. A few line ends touching a
+    side border do not: the content fraction accounts for those. With `box` (the content
+    box in working pixels) only the frame border near the content box counts.
+    """
     inside = cv2.erode(region, ellipse_kernel(5))
     marks = ((ink > 0) & (inside > 0)).astype(np.uint8)
-    marks = cv2.dilate(marks, cv2.getStructuringElement(cv2.MORPH_RECT, (9, 3)))
-    edge = np.zeros_like(marks)
-    edge[:2, :] = edge[-2:, :] = 1
-    edge[:, :2] = edge[:, -2:] = 1
-    count, labels, stats, _ = cv2.connectedComponentsWithStats(marks, connectivity=8)
-    touching = set(np.unique(labels[(edge > 0) & (marks > 0)])) - {0}
-    return sum(1 for index in touching if stats[index, cv2.CC_STAT_AREA] >= 30)
+    if box is not None:
+        zone = np.zeros_like(marks)
+        cv2.fillConvexPoly(zone, np.round(box).astype(np.int32), 1)
+        reach = max(3, int(round(BORDER_FRACTION * marks.shape[1])))
+        marks &= cv2.dilate(zone, ellipse_kernel(2 * reach + 1))
+    sides = (marks[:2].any(axis=0), marks[-2:].any(axis=0),
+             marks[:, :2].any(axis=1), marks[:, -2:].any(axis=1))
+    return float(max(side.mean() for side in sides))
 
 
 def check_page(frame, thr=THRESHOLDS):
@@ -160,14 +182,17 @@ def check_page(frame, thr=THRESHOLDS):
     as_fractions = tuple((float(x), float(y)) for x, y in corners / scale)
     adjacent = any(visible[i] and visible[(i + 1) % 4] for i in range(4))
     plausible = adjacent and _angles_ok(corners, thr)
-    if plausible and sum(visible) >= 3:
+    # Four corners found (visible, or out of view where two seen page edges meet) are checked
+    # as a whole page; only corners placed by the A4 prior need the two-corner checks.
+    if plausible and (sum(visible) >= 3 or not detection.side_lengths):
         plausible = _aspect_ok(corners, thr)
     elif plausible:
         plausible = _two_corner_ok(corners, visible, detection.size, detection, thr)
     fraction, box = (0.0, None)
+    ink = text_ink(detection.ink, corners)
     if plausible:
-        fraction, box = measure_content(corners, detection.ink, detection.size, thr)
-    cut = plausible and count_cut_words(detection.ink, detection.region) >= thr.cut_text_words
+        fraction, box = measure_content(corners, ink, detection.size, thr)
+    cut = plausible and cut_text_cover(ink, detection.region, box) >= thr.cut_text_cover
     content_corners = (tuple((float(x), float(y)) for x, y in box / scale)
                        if box is not None else None)
     return PageCheck(
