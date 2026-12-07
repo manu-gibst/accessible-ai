@@ -68,6 +68,21 @@ class CodexTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(command[command.index("--sandbox") + 1], "read-only")
             self.assertEqual(process.communicate.call_args.args[0], b"Solve this")
 
+    async def test_several_images_each_get_an_image_flag(self):
+        process = Mock(returncode=0)
+
+        async def communicate(data=None):
+            command = spawn.call_args.args
+            Path(command[command.index("--output-last-message") + 1]).write_text("One answer", encoding="utf-8")
+            return b"", b""
+
+        process.communicate = AsyncMock(side_effect=communicate)
+        with patch("accessible_ai.pipeline.find_codex", return_value=["codex.exe"]), patch(
+            "asyncio.create_subprocess_exec", new=AsyncMock(return_value=process)
+        ) as spawn:
+            self.assertEqual(await Codex().ask([b"a", b"b", b"c"], "Solve", "m"), "One answer")
+            self.assertEqual(spawn.call_args.args.count("--image"), 3)
+
     async def test_timeout_kills_child(self):
         process = Mock(returncode=None)
 

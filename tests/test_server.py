@@ -247,6 +247,40 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 publisher.cancel()
                 await asyncio.gather(publisher, return_exceptions=True)
 
+    async def test_several_photos_become_one_chat_with_one_answer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.app.photos = PhotoStore(directory)
+            jpeg = BytesIO()
+            Image.new("RGB", (160, 120), "red").save(jpeg, "JPEG")
+            encoded = base64.b64encode(jpeg.getvalue()).decode()
+            async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+                await viewer.recv()
+                await viewer.recv()
+                await camera.recv()
+                ids = []
+                for _ in range(3):
+                    await camera.send(json.dumps({"type": "capture_photo", "data": encoded}))
+                    ids.append(json.loads(await camera.recv())["id"])
+                await viewer.send(json.dumps({"type": "gallery_like_many", "ids": ids}))
+                while True:
+                    message = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                    photos = message.get("photos", [])
+                    if message.get("type") == "gallery_list" and photos and any(
+                            photo["ai_status"] == "done" for photo in photos):
+                        break
+                by_id = {photo["id"]: photo for photo in photos}
+                self.assertEqual(by_id[ids[0]]["group"], ids)
+                self.assertEqual(by_id[ids[0]]["answer"], "Image answer")
+                self.assertEqual(by_id[ids[1]]["group_of"], ids[0])
+                self.assertEqual(len(self.claude.generate.call_args.args[0]), 3)
+                await viewer.send(json.dumps({"type": "gallery_remove", "id": ids[0]}))
+                while True:
+                    message = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                    if message.get("type") == "gallery_list" and not message["photos"]:
+                        break
+                await viewer.send(json.dumps({"type": "gallery_like_many", "ids": []}))
+                self.assertEqual(json.loads(await asyncio.wait_for(viewer.recv(), 3))["type"], "error")
+
     async def test_discard_releases_camera_for_a_new_photo_without_ai(self):
         async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
             await viewer.recv()

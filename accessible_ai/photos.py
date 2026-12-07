@@ -33,6 +33,14 @@ class PhotoStore:
             item["error"] = safe_photo_error(item.get("error", ""))
             if item.get("ai_status") == "done":
                 item.setdefault("share_token", secrets.token_urlsafe(32))
+        for item in self.items:  # A group whose answer never finished goes back to Pending.
+            group = item.get("group")
+            if group and item["ai_status"] != "done":
+                item.pop("group")
+            owner = item.get("group_of")
+            if owner and not any(other["id"] == owner and other.get("group") for other in self.items):
+                item.pop("group_of")
+                item.update(state="Pending", ai_status=None)
         self._save()
 
     def _save(self):
@@ -79,10 +87,35 @@ class PhotoStore:
         self._save()
         return item
 
+    def processing_group(self, photo_ids):
+        """One chat for several photos: the first photo owns the answer, the rest join it."""
+        if len(set(photo_ids)) != len(photo_ids):
+            raise ValueError("Each photo can be chosen once.")
+        items = [self.get(photo_id) for photo_id in photo_ids]
+        if any(item["state"] != "Pending" for item in items):
+            raise ValueError("Only pending photos can be sent to AI.")
+        owner = items[0]
+        owner.update(state="Processing", ai_status="processing", error="", group=list(photo_ids))
+        for member in items[1:]:
+            member.update(state="Processing", ai_status="processing", error="", group_of=owner["id"])
+        self._save()
+        return owner
+
+    def images(self, photo_id):
+        """Full images of a photo, or of its whole group when it owns one."""
+        item = self.get(photo_id)
+        return [self.image(member) for member in item.get("group") or [photo_id]]
+
+    def _members(self, item):
+        return [self.get(member) for member in item.get("group", [])[1:]
+                if any(other["id"] == member for other in self.items)]
+
     def complete_ai(self, photo_id, answer):
         item = self.get(photo_id)
         item.update(ai_status="done", answer=answer, error="")
         item.setdefault("share_token", secrets.token_urlsafe(32))
+        for member in self._members(item):
+            member.update(ai_status="done")
         self._save()
         return item
 
@@ -105,18 +138,27 @@ class PhotoStore:
         if item["ai_status"] != "done":
             raise ValueError("Read the completed answer before finishing this photo.")
         item["state"] = "Finished"
+        for member in self._members(item):
+            member["state"] = "Finished"
         self._save()
         return item
 
     def fail(self, photo_id, error):
         item = self.get(photo_id)
+        for member in self._members(item):
+            member.pop("group_of", None)
+            member.update(state="Pending", ai_status=None)
+        item.pop("group", None)
         item.update(state="Pending", ai_status=None, error=safe_photo_error(error))
         self._save()
         return item
 
     def remove(self, photo_id):
         item = self.get(photo_id)
-        self.items.remove(item)
+        doomed = [item, *self._members(item)]
+        for entry in doomed:
+            self.items.remove(entry)
         self._save()
-        for suffix in (".jpg", ".thumb.jpg"):
-            (self.directory / f"{photo_id}{suffix}").unlink(missing_ok=True)
+        for entry in doomed:
+            for suffix in (".jpg", ".thumb.jpg"):
+                (self.directory / f"{entry['id']}{suffix}").unlink(missing_ok=True)

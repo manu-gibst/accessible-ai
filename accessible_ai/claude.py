@@ -40,14 +40,17 @@ class Claude:
     async def ask(self, image, prompt):
         command = find_claude()
         with tempfile.TemporaryDirectory(prefix="accessible-ai-") as directory:
-            image_path = Path(directory) / "input.png"
-            image_path.write_bytes(image)
+            image_paths = []
+            for index, data in enumerate([image] if isinstance(image, (bytes, bytearray)) else list(image)):
+                image_path = Path(directory) / f"input-{index}.png"
+                image_path.write_bytes(data)
+                image_paths.append(image_path.as_posix())
             command += [
                 "-p", "--output-format", "json", "--tools", "Read",
                 "--allowedTools", "Read", "--strict-mcp-config",
                 "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "",
                 "--settings", '{"disableAllHooks":true}', "--disable-slash-commands",
-                "--no-session-persistence", "--max-turns", "4",
+                "--no-session-persistence", "--max-turns", "12",
             ]
             if self.model:
                 command += ["--model", self.model]

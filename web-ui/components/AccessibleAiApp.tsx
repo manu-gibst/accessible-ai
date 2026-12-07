@@ -50,8 +50,7 @@ export function AccessibleAiApp() {
   const handleSendCollected = (photoIds: string[]) => {
     if (photoIds.length === 0 || isSending) return;
     setIsSending(true);
-    // The backend answers one photo at a time, so several photos become several chats.
-    // UNIMPLEMENTED(multi-image-chat): grouping them into one conversation with one answer.
+    // Several photos become one chat with one answer (the first photo owns it).
     setSendError('');
     void backend
       .sendPhotosToAi(photoIds)

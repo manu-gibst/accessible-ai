@@ -25,6 +25,7 @@ from .knowledge import KnowledgeBase, KnowledgeUpload
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 MAX_PIXELS = 25_000_000
+MAX_CHAT_IMAGES = 8
 LOGGER = logging.getLogger(__name__)
 
 
@@ -133,15 +134,23 @@ class Application:
             self.state.fail(str(error))
 
     async def generate_gallery(self, photo_id, image, prompt):
-        await self.generate(image, prompt or self.prompt, self.knowledge.snapshot,
-                            notify_whatsapp=False)
+        """`image` is one photo's bytes, or a list of bytes for one chat covering several photos."""
+        images = [image] if isinstance(image, (bytes, bytearray)) else list(image)
+        if len(images) == 1:
+            await self.generate(images[0], prompt or self.prompt, self.knowledge.snapshot,
+                                notify_whatsapp=False)
+        else:  # Stored photos are already normalized, so there is no single preview to publish.
+            await self.generate(images, prompt or self.prompt, self.knowledge.snapshot,
+                                normalized=True, notify_whatsapp=False)
         result = self.state.snapshot()
         try:
             if result["phase"] in {"ready", "typing", "done"}:
                 completed = self.photos.complete_ai(photo_id, result["formatted_response"])
                 if self.share_origin:
+                    # UNIMPLEMENTED(multi-image-share): the share link and WhatsApp show only the
+                    # first photo of a multi-photo chat.
                     self.schedule_whatsapp(
-                        f"{self.share_origin}/share/{completed['share_token']}", image)
+                        f"{self.share_origin}/share/{completed['share_token']}", images[0])
             else:
                 self.photos.fail(photo_id, result["message"])
         except ValueError:  # The photo was removed while AI was working.
@@ -289,6 +298,28 @@ class Application:
                             raise ValueError("Wait for the current AI request to finish.")
                         self.photos.processing(photo_id)
                         self.job = asyncio.create_task(self.generate_gallery(photo_id, image,
+                                                                              prompt))
+                        await self.broadcast_gallery()
+                        continue
+                    if kind == "gallery_like_many":
+                        if not is_viewer or self.photos is None:
+                            raise ValueError("Photo gallery unavailable.")
+                        ids = message.get("ids")
+                        prompt = message.get("prompt", "")
+                        if not isinstance(prompt, str) or len(prompt) > 8000:
+                            raise ValueError("Instructions must be text under 8,000 characters.")
+                        if (not isinstance(ids, list) or not 1 <= len(ids) <= MAX_CHAT_IMAGES
+                                or not all(isinstance(photo_id, str) for photo_id in ids)):
+                            raise ValueError(f"Choose between 1 and {MAX_CHAT_IMAGES} photos.")
+                        for photo_id in ids:
+                            if self.photos.get(photo_id)["state"] != "Pending":
+                                raise ValueError("Only pending photos can be sent to AI.")
+                        images = [await asyncio.to_thread(self.photos.image, photo_id)
+                                  for photo_id in ids]
+                        if not self.state.begin():
+                            raise ValueError("Wait for the current AI request to finish.")
+                        self.photos.processing_group(ids)
+                        self.job = asyncio.create_task(self.generate_gallery(ids[0], images,
                                                                               prompt))
                         await self.broadcast_gallery()
                         continue

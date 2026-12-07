@@ -31,19 +31,27 @@ def find_codex():
     return [executable]
 
 
+def as_image_list(image):
+    """Providers accept one image (bytes) or several (list of bytes)."""
+    return [image] if isinstance(image, (bytes, bytearray)) else list(image)
+
+
 class Codex:
     def __init__(self, timeout=180):
         self.timeout = timeout
 
     async def ask(self, image, prompt, model):
         with tempfile.TemporaryDirectory(prefix="accessible-ai-codex-") as directory:
-            image_path = Path(directory) / "input.png"
             answer_path = Path(directory) / "answer.txt"
-            image_path.write_bytes(image)
+            image_args = []
+            for index, data in enumerate(as_image_list(image)):
+                image_path = Path(directory) / f"input-{index}.png"
+                image_path.write_bytes(data)
+                image_args += ["--image", str(image_path)]
             command = find_codex() + [
                 "exec", "--ephemeral", "--sandbox", "read-only",
                 "--skip-git-repo-check", "--ignore-user-config", "--ignore-rules",
-                "--image", str(image_path), "--model", model,
+                *image_args, "--model", model,
                 "--output-last-message", str(answer_path), "-",
             ]
             process = await asyncio.create_subprocess_exec(
@@ -99,8 +107,12 @@ class CodexAnswer:
     async def generate(self, image, prompt, knowledge=None):
         if self.demo:
             return "This is a demo response. Each keypress types the next character."
+        many = ""
+        if not isinstance(image, (bytes, bytearray)) and len(image) > 1:
+            many = (f"{len(image)} images are attached, in order. They belong to one question: "
+                    "consider all of them together and give a single answer. ")
         instruction = (
-            "Answer the question or task in the attached image directly. Follow the user's "
+            f"{many}Answer the question or task in the attached image directly. Follow the user's "
             "additional instructions. Return only the answer in Markdown. For a multi-step "
             "solution, use a short claim or result, numbered steps with meaningful labels, "
             "and a clear conclusion. Put substantial equations on their own lines. Write math "

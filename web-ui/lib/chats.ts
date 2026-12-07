@@ -29,11 +29,15 @@ export function photosToChats(
   fullImages: Record<string, string>
 ): ChatItem[] {
   return photos
-    .filter((photo) => photo.state !== 'Pending')
+    .filter((photo) => photo.state !== 'Pending' && !photo.group_of)
     .map((photo) => {
       const created = new Date(photo.created_at);
       const time = clock(created);
-      const fallbackTitle = `Photo from ${time}`;
+      const members = (photo.group ?? [photo.id])
+        .map((id) => photos.find((item) => item.id === id))
+        .filter((item): item is GalleryPhoto => item !== undefined);
+      const count = members.length;
+      const fallbackTitle = count > 1 ? `${count} collected photos` : `Photo from ${time}`;
       const processing = photo.ai_status === 'processing';
       const answered = photo.ai_status === 'done' && photo.answer;
       return {
@@ -45,13 +49,11 @@ export function photosToChats(
           : processing
             ? 'AI is reading this photo...'
             : photo.error || 'No answer yet.',
-        images: [
-          {
-            id: photo.id,
-            src: fullImages[photo.id] ?? `data:image/jpeg;base64,${photo.thumbnail}`,
-            alt: `Photo captured at ${time}`,
-          },
-        ],
+        images: members.map((member, index) => ({
+          id: member.id,
+          src: fullImages[member.id] ?? `data:image/jpeg;base64,${member.thumbnail}`,
+          alt: count > 1 ? `Photo ${index + 1} of ${count}` : `Photo captured at ${time}`,
+        })),
         createdAt: `${dayLabel(created)}, ${time}`,
         processing,
         error: photo.error,
@@ -59,7 +61,7 @@ export function photosToChats(
           {
             id: `${photo.id}-user`,
             role: 'user' as const,
-            content: 'Photo sent for AI analysis.',
+            content: count > 1 ? `${count} photos sent for AI analysis.` : 'Photo sent for AI analysis.',
             timestamp: time,
           },
           ...(answered

@@ -54,9 +54,10 @@ export function ChatDetailView({
   }, [chat?.messages.length, chat?.processing]);
 
   // Load the full-size photo (the list only carries a thumbnail).
+  const imageIds = (chat?.images ?? []).map((image) => image.id).join(',');
   useEffect(() => {
-    if (chatId) fetchFullImage(chatId);
-  }, [chatId, fetchFullImage, backend.connected]);
+    if (imageIds) imageIds.split(',').forEach((id) => fetchFullImage(id));
+  }, [imageIds, fetchFullImage, backend.connected]);
 
   useEffect(() => {
     if (!chatId) return;

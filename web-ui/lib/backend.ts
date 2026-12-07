@@ -18,6 +18,10 @@ export interface GalleryPhoto {
   error: string;
   /** Base64 JPEG, 360px. */
   thumbnail: string;
+  /** On the photo that owns a multi-photo chat: ids of every photo in it, owner first. */
+  group?: string[];
+  /** On the other photos of a multi-photo chat: the owner's id. They are shown inside that chat. */
+  group_of?: string;
 }
 
 export interface ServerStatus {
@@ -337,17 +341,24 @@ export function useBackend() {
   /**
    * Sends pending gallery photos to AI one at a time. The backend answers one photo per
    * request, so several photos become several chats.
-   * UNIMPLEMENTED(multi-image-chat): one AI answer across several images in a single chat.
    */
   const sendPhotosToAi = useCallback(
     async (ids: string[]): Promise<SendResult> => {
       const sent: string[] = [];
       let failure = '';
       setLastError('');
-      for (const id of ids) {
+      // On the PC several photos become ONE chat; the cloud fallback has no groups, so there
+      // each photo is sent on its own.
+      const batches = modeRef.current === 'cloud' ? ids.map((id) => [id]) : [ids];
+      for (const batch of batches) {
+        const id = batch[0];
         try {
           await waitFor(() => !['generating', 'typing'].includes(statusRef.current?.phase ?? ''), 240_000);
-          if (!send({ type: 'gallery_like', id })) throw new Error('Connection lost. Try again.');
+          const accepted =
+            batch.length === 1
+              ? send({ type: 'gallery_like', id })
+              : send({ type: 'gallery_like_many', ids: batch });
+          if (!accepted) throw new Error('Connection lost. Try again.');
           errorRef.current = '';
           // The gallery update that marks the photo as Processing arrives after the like is
           // accepted. Wait for it (or for a rejection) before waiting for the answer.
@@ -356,7 +367,7 @@ export function useBackend() {
             if (errorRef.current) throw new Error(errorRef.current);
             return !photo || photo.state !== 'Pending';
           }, 20_000);
-          sent.push(id);
+          sent.push(...batch);
           // Wait for this photo's answer (or failure, which returns it to Pending).
           await waitFor(() => {
             const photo = photosRef.current.find((item) => item.id === id);
