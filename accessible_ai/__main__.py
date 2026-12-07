@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from .claude import find_claude
 from .pipeline import CodexAnswer, DEFAULT_MODEL, DEFAULT_PROMPT, find_codex
 from .knowledge import KnowledgeBase
+from .page_check import AVAILABLE as PAGE_CHECK_AVAILABLE, check_page_png
 from .photos import PhotoStore
 from .server import Application
 from .state import ResponseState
@@ -59,6 +60,7 @@ async def run(options):
                       manual_camera_submit=options.manual_camera_submit,
                       whatsapp=None if options.demo else WhatsAppDelivery(),
                       share_origin=options.public_url,
+                      page_checker=check_page_png if PAGE_CHECK_AVAILABLE else None,
                       photos=PhotoStore(options.photo_dir or
                                         Path(__file__).resolve().parents[1] / ".runtime" / "photos"))
     desktop = None
