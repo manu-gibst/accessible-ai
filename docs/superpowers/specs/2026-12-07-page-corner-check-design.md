@@ -1,6 +1,6 @@
 # Page-corner photo check — design
 
-Status: draft v3 (revised after review; content-fraction validator and live-feed design merged from the notes file). Date: 2026-12-07.
+Status: v4, implemented (detection, verdict, benchmark, server message and browser overlay); tuned to 13/13 on the labeled benchmark. Amendments made during implementation are marked in place. The live-feed check is still a design only. Date: 2026-12-07.
 
 ## Goal
 
@@ -21,7 +21,7 @@ This spec covers **page framing only**. Text crispness / blur is a separate late
 A photo **passes** when all of these hold:
 
 1. **Page found** (see the pipeline).
-2. **Gate: at least two adjacent corners are visible**, i.e. one complete page edge is in view. A corner is *visible* if it lies inside the frame with a margin of about 1 % of the frame size; otherwise it is *inferred*. With one visible corner or none, the page cannot be mapped reliably, so the check fails rather than guesses.
+2. **Gate: at least two adjacent corners are visible**, i.e. one complete page edge is in view. A corner is *visible* if it lies inside the frame with a margin of about 1 % of the frame size; otherwise it is *inferred*. A corner placed by a guess (the A4 prior or a parallelogram) never counts as visible for this gate, even if it lands inside the frame. With one visible corner or none, the page cannot be mapped reliably, so the check fails rather than guesses.
 3. **The page fit is plausible** (below).
 4. **Content fraction ≥ 0.90.** The share of the page's *content box* that lies inside the frame, measured in millimetres on the flattened A4 page (below).
 5. **No cut-text guard hit.** Text must not run off the frame along a stretch of the frame border inside the content box (below; amended after the benchmark).
@@ -32,8 +32,8 @@ The 0.90 threshold, the margins and the guard tolerance are set from the benchma
 
 - **Four corners available** (visible, or out of view where two page edges seen in the frame meet when continued past the frame border; at least two adjacent ones visible): require an aspect ratio near 1 : 1.414 (either orientation) and every interior angle between about 55° and 125°. *Amended after the benchmark:* originally "three visible plus one by line intersection"; `fef67eee` shows two visible top corners while both bottom corners are out of view but the bottom edge crosses the frame, so the bottom corners are measured, not guessed.
 - **Exactly two adjacent corners visible and the far pair not measurable** (the far pair is placed by the A4 prior): the page height is not measured, so the A4 aspect check cannot run. Instead require all of:
-  - the visible edge is at least 25 % of the frame's matching dimension;
-  - both side edges leaving the two corners exist as fitted lines of at least 15 % of the frame's matching dimension, and lie on the boundary of the detected page region (not on stray bright edges);
+  - the visible edge is at least 25 % of the frame's smaller dimension;
+  - both side edges leaving the two corners exist as fitted lines of at least 15 % of the frame's smaller dimension, and lie on the boundary of the detected page region (not on stray bright edges);
   - the interior angles at the two visible corners are within 55°-125°;
   - the two side edges do not cross inside the frame and converge or diverge by less than about 35° (plausible perspective).
 - **One visible corner, or none:** fail (the gate).
@@ -42,7 +42,7 @@ The 0.90 threshold, the margins and the guard tolerance are set from the benchma
 
 All geometry is in the page's own millimetres, not image pixels, because in pixels the near part of a tilted page looks larger than the far part and skews the fraction.
 
-1. **Flatten.** `cv2.getPerspectiveTransform` maps the four corners (inferred ones included) to a flat 210 × 297 mm A4 page. For two visible corners, the inferred pair lies along the side edges at the A4 height for the observed edge length (weak-perspective approximation).
+1. **Flatten.** `cv2.getPerspectiveTransform` maps the four corners (inferred ones included) to a flat 210 × 297 mm A4 page. For two visible corners, the inferred pair lies along the side edges at the A4 height for the observed edge length (weak-perspective approximation). The A4 guess (portrait or landscape) must reach at least as far as the side edges are seen to run; if neither does, the pair is placed at the end of the longer seen side edge.
 2. **Build the content box** on the flat page from the ink mask (warp the frame flat with `cv2.warpPerspective`), per side:
    - **Side whose text start/end is seen:** use the measured text extent. For a side the frame cuts off, the text end counts as *seen* when blank paper of at least about 10 mm separates the last ink from the frame border. `b91ec9f9` relies on this: the page runs off the bottom of the frame but the text ends before it, so its content box ends inside the frame and the photo passes.
    - **Side where ink reaches the frame border:** the text end cannot be seen. Use the margin measured on the opposite side if that side is visible, otherwise a default margin of about 20 mm. The box always contains all the ink that is seen, even where it reaches past that assumed margin.
@@ -77,7 +77,7 @@ class PageCheck:
     ok: bool
     corners: tuple[tuple[float, float], ...] | None          # 4 (x, y) fractions of the frame; order above; may lie outside [0, 1]
     visible: tuple[bool, bool, bool, bool] | None
-    inferred: bool                                           # any corner came from the A4 prior or line extension
+    inferred: bool                                           # any corner is out of view or was placed by a guess (A4 prior, parallelogram)
     content_fraction: float | None                           # 0..1, share of the content box in frame
     content_corners: tuple[tuple[float, float], ...] | None  # content box mapped back onto the photo, frame fractions
     cut_text: bool                                           # the cut-text guard fired
@@ -142,7 +142,7 @@ All existing positional uses are converted to attributes. Never persisted, as be
 
 ## Browser page
 
-- `web/index.html`: an SVG overlay with `viewBox="0 0 1 1"` over the staged photo drawing the page quadrilateral, four corner markers and the content box. Visible corners are solid; inferred corners are dashed and, if off-frame, clamped to the frame edge with an arrow so they stay on screen. The part of the content box outside the frame is drawn dashed so the user sees what is cut off.
+- `web/index.html`: an SVG overlay over the staged photo drawing the page quadrilateral, four corner markers and the content box. Its `viewBox` is the drawn image rectangle in CSS pixels (`0 0 width height`), and frame fractions are scaled to it. Visible corners are solid; corners outside the frame are dashed, clamped to the frame edge, with an arrow pointing toward the real position. The whole content box is drawn dashed (as built; drawing only its cut-off part dashed was the original plan).
 - **Letterboxing is a requirement.** `#capture-preview` uses `object-fit: contain` and `max-height: 320px` (`index.html:34`), so the image is drawn smaller than its element. The overlay is positioned and sized from the drawn image rectangle (computed from the element box and `naturalWidth`/`naturalHeight`) and recomputed on load and on resize. The same applies to `#stream-image`.
 - The verdict is text in an `aria-live` region: **"Photo OK"** or **"Retake photo"**. Colour is never the only signal.
 - Staged photos only, in this spec.
