@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { MotionConfig, AnimatePresence, motion } from 'motion/react';
-import { useBackend } from '@/lib/backend';
+import { friendlyError, useBackend } from '@/lib/backend';
 import { loadCameraSource, saveCameraSource } from '@/lib/camera-sources';
 import { photosToChats } from '@/lib/chats';
 import type { AppView, CameraSourceOption } from '@/lib/types';
@@ -23,6 +23,7 @@ export function AccessibleAiApp() {
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
   const [isSending, setIsSending] = useState(false);
+  const [sendError, setSendError] = useState('');
 
   // Read the saved camera source after hydration (localStorage is not available at build time).
   useEffect(() => setCameraSource(loadCameraSource()), []);
@@ -51,7 +52,12 @@ export function AccessibleAiApp() {
     setIsSending(true);
     // The backend answers one photo at a time, so several photos become several chats.
     // UNIMPLEMENTED(multi-image-chat): grouping them into one conversation with one answer.
-    void backend.sendPhotosToAi(photoIds).finally(() => setIsSending(false));
+    setSendError('');
+    void backend
+      .sendPhotosToAi(photoIds)
+      .then((result) => setSendError(result.error))
+      .catch((error) => setSendError(friendlyError(error instanceof Error ? error.message : String(error))))
+      .finally(() => setIsSending(false));
     setSelectedChatId(photoIds[0]);
     setActiveView('chats');
     setMobileDetailOpen(true);
@@ -165,6 +171,10 @@ export function AccessibleAiApp() {
                     chat={selectedChat}
                     backend={backend}
                     onBack={() => setMobileDetailOpen(false)}
+                    sending={isSending}
+                    sendError={sendError}
+                    onDismissError={() => setSendError('')}
+                    onBackToCamera={() => handleNavigate('camera')}
                   />
                 </div>
               </motion.div>

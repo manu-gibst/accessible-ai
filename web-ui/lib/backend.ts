@@ -72,6 +72,31 @@ export function phoneCameraLink(backend: BackendMode): string {
   return url.href;
 }
 
+export interface SendResult {
+  /** Photos the PC accepted and started answering. */
+  sent: string[];
+  /** A readable explanation when sending or answering failed; empty on success. */
+  error: string;
+}
+
+/** Turns raw socket/server/provider errors into a sentence that says what to do next. */
+export function friendlyError(raw: string): string {
+  const text = (raw || '').trim();
+  const lower = text.toLowerCase();
+  if (!text) return 'Something went wrong while the AI was reading the photo. Please try again.';
+  if (lower.includes('timed out waiting for the pc'))
+    return 'The PC did not respond in time. Check that the Accessible AI app is running on the PC, then try again.';
+  if (lower.includes('connection lost') || lower.includes('connector is offline') || lower.includes('could not reach'))
+    return 'Cannot reach the PC right now. Check that the app and the relay are running, then try again.';
+  if (lower.includes('unauthorized') || lower.includes('401'))
+    return 'The PC rejected the access token. Open the page again with the correct ?token=… link.';
+  if (lower.includes('rate limit') || lower.includes('quota') || lower.includes('usage limit'))
+    return `The AI service is out of quota or rate limited. Wait a few minutes and try again. (${text})`;
+  if (lower.includes('timeout') || lower.includes('timed out'))
+    return `The AI took too long to answer. Try again with a clearer or smaller photo. (${text})`;
+  return text;
+}
+
 export function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -315,8 +340,9 @@ export function useBackend() {
    * UNIMPLEMENTED(multi-image-chat): one AI answer across several images in a single chat.
    */
   const sendPhotosToAi = useCallback(
-    async (ids: string[]): Promise<string[]> => {
+    async (ids: string[]): Promise<SendResult> => {
       const sent: string[] = [];
+      let failure = '';
       setLastError('');
       for (const id of ids) {
         try {
@@ -339,11 +365,12 @@ export function useBackend() {
           const result = photosRef.current.find((item) => item.id === id);
           if (result?.error) throw new Error(result.error);
         } catch (error) {
-          setLastError(error instanceof Error ? error.message : String(error));
+          failure = friendlyError(error instanceof Error ? error.message : String(error));
+          setLastError(failure);
           break;
         }
       }
-      return sent;
+      return { sent, error: failure };
     },
     [send, waitFor]
   );
@@ -371,6 +398,8 @@ export function useBackend() {
           socket.send(JSON.stringify({ type: 'capture_photo', data }));
         });
       }
+    } catch (error) {
+      throw new Error(friendlyError(error instanceof Error ? error.message : String(error)));
     } finally {
       socket.onclose = null;
       socket.close();

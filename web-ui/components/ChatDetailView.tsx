@@ -20,9 +20,23 @@ interface ChatDetailViewProps {
   chat: ChatItem | null;
   backend: Backend;
   onBack: () => void;
+  /** True while photos are being sent to the AI and no chat exists for them yet. */
+  sending?: boolean;
+  /** Why sending or answering failed; shown instead of an empty pane. */
+  sendError?: string;
+  onDismissError?: () => void;
+  onBackToCamera?: () => void;
 }
 
-export function ChatDetailView({ chat, backend, onBack }: ChatDetailViewProps) {
+export function ChatDetailView({
+  chat,
+  backend,
+  onBack,
+  sending = false,
+  sendError = '',
+  onDismissError,
+  onBackToCamera,
+}: ChatDetailViewProps) {
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [imageError, setImageError] = useState(false);
   const threadEndRef = useRef<HTMLDivElement>(null);
@@ -52,6 +66,64 @@ export function ChatDetailView({ chat, backend, onBack }: ChatDetailViewProps) {
   }, [chatId, finishPhoto]);
 
   if (!chat) {
+    if (sendError) {
+      return (
+        <div
+          role="alert"
+          className="flex flex-1 flex-col items-center justify-center gap-4 rounded-3xl border-2 border-[#7F1D1D] bg-[#2A1215] p-10 text-center"
+        >
+          <p className="font-[family-name:var(--font-display)] text-xl font-bold text-[#FCA5A5]">
+            The AI could not answer this photo
+          </p>
+          <p className="max-w-md text-base text-[#F8FAFC]">{sendError}</p>
+          <p className="max-w-md text-sm text-[#CBD5E1]">
+            Your photo is safe. It is back in the camera collection, so you can send it again.
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            {onBackToCamera && (
+              <button
+                type="button"
+                onClick={() => {
+                  onDismissError?.();
+                  onBackToCamera();
+                }}
+                className="min-h-[48px] rounded-xl bg-[#FACC15] px-5 text-base font-bold text-[#090A0D] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-white"
+              >
+                Back to camera
+              </button>
+            )}
+            {onDismissError && (
+              <button
+                type="button"
+                onClick={onDismissError}
+                className="min-h-[48px] rounded-xl border-2 border-[#2E3444] px-5 text-base font-semibold text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FACC15]"
+              >
+                Dismiss
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+    if (sending) {
+      return (
+        <div
+          role="status"
+          aria-live="polite"
+          className="flex flex-1 flex-col items-center justify-center gap-3 rounded-3xl border-2 border-[#2E3444] bg-[#14171F] p-10 text-center"
+        >
+          <Loader2 className="h-8 w-8 animate-spin text-[#FACC15]" aria-hidden="true" />
+          <p className="font-[family-name:var(--font-display)] text-xl font-bold text-[#F8FAFC]">
+            Sending your photo to the AI...
+          </p>
+          <p className="max-w-md text-base text-[#CBD5E1]">
+            {backend.status && backend.status.phase !== 'idle' && backend.status.message
+              ? backend.status.message
+              : 'The answer appears here as soon as the PC starts reading the photo.'}
+          </p>
+        </div>
+      );
+    }
     return (
       <div className="flex flex-1 flex-col items-center justify-center rounded-3xl border-2 border-[#2E3444] bg-[#14171F] p-10 text-center">
         <p className="font-[family-name:var(--font-display)] text-xl font-bold text-[#F8FAFC]">
