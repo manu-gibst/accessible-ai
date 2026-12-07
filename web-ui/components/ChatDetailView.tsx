@@ -40,9 +40,11 @@ export function ChatDetailView({ chat, backend, onBack }: ChatDetailViewProps) {
   }, [chat?.messages.length, chat?.processing]);
 
   // Load the full-size photo (the list only carries a thumbnail).
+  const memberKey = (photo?.photo_ids ?? [chatId]).join(',');
   useEffect(() => {
-    if (chatId) fetchFullImage(chatId);
-  }, [chatId, fetchFullImage, backend.connected]);
+    if (!chatId) return;
+    for (const id of memberKey.split(',')) if (id) fetchFullImage(id);
+  }, [chatId, memberKey, fetchFullImage, backend.connected]);
 
   useEffect(() => {
     if (!chatId) return;
@@ -108,7 +110,7 @@ export function ChatDetailView({ chat, backend, onBack }: ChatDetailViewProps) {
         <button
           type="button"
           onClick={() => {
-            if (window.confirm('Delete this photo and its answer from the PC?')) {
+            if (window.confirm('Delete this chat and its photos from the PC?')) {
               removePhoto(chat.id);
               onBack();
             }

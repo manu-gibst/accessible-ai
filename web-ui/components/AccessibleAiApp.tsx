@@ -49,8 +49,7 @@ export function AccessibleAiApp() {
   const handleSendCollected = (photoIds: string[]) => {
     if (photoIds.length === 0 || isSending) return;
     setIsSending(true);
-    // The backend answers one photo at a time, so several photos become several chats.
-    // UNIMPLEMENTED(multi-image-chat): grouping them into one conversation with one answer.
+    // All collected photos go to Claude Code as one chat with one answer.
     void backend.sendPhotosToAi(photoIds).finally(() => setIsSending(false));
     setSelectedChatId(photoIds[0]);
     setActiveView('chats');

@@ -56,7 +56,7 @@ The app page at `/` is the ClearLens AI interface (`web-ui/`): a camera screen w
 
 While the camera screen is open, the PC checks the live preview for a paper page. When it sees a page with all four corners inside the frame, the screen shows a green outline on the page and a **Page detected** chip; when it does not, nothing is shown. This never blocks **Snap** and works for the wearable, another phone, and this device's camera (PC mode only; the cloud fallback has no check).
 
-Some parts of the design have no backend yet and appear disabled with an "Unimplemented" badge: text-only chats, follow-up questions, and one answer for several images. The knowledge base is replace-all or clear-all by design. List them with `grep -rn "UNIMPLEMENTED" web-ui`. The previous page remains at `/classic`.
+Some parts of the design have no backend yet and appear disabled with an "Unimplemented" badge: text-only chats and follow-up questions. Several photos sent together become one chat with one answer: each ClearLens chat is a Claude Code session (`--session-id`) in its own folder under the photo directory (`chats/<id>/`), and the chat's pictures live there. Its share link and WhatsApp message show only the first photo (`UNIMPLEMENTED(multi-image-share)` in `server.py`). Chat sessions are also kept by Claude Code under `~/.claude/projects`; deleting a chat removes its folder but not that transcript. The knowledge base is replace-all or clear-all by design. List them with `grep -rn "UNIMPLEMENTED" web-ui`. The previous page remains at `/classic`.
 
 To change the interface, edit `web-ui/` and run `npm ci && npm run build` there. The built files are committed under `accessible_ai/web/`, so running the app needs no Node.
 

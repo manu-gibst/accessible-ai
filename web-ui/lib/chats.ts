@@ -29,13 +29,16 @@ export function photosToChats(
   fullImages: Record<string, string>
 ): ChatItem[] {
   return photos
-    .filter((photo) => photo.state !== 'Pending')
+    .filter((photo) => photo.state !== 'Pending' && !photo.merged_into)
     .map((photo) => {
       const created = new Date(photo.created_at);
       const time = clock(created);
-      const fallbackTitle = `Photo from ${time}`;
+      const fallbackTitle = photo.photo_ids ? `${photo.photo_ids.length} photos from ${time}` : `Photo from ${time}`;
       const processing = photo.ai_status === 'processing';
       const answered = photo.ai_status === 'done' && photo.answer;
+      const members = (photo.photo_ids ?? [photo.id])
+        .map((id) => photos.find((item) => item.id === id))
+        .filter((item): item is GalleryPhoto => Boolean(item));
       return {
         id: photo.id,
         kind: 'photo' as const,
@@ -43,15 +46,16 @@ export function photosToChats(
         previewText: answered
           ? photo.answer.replace(/\s+/g, ' ').slice(0, 140)
           : processing
-            ? 'AI is reading this photo...'
+            ? photo.photo_ids ? 'AI is reading these photos...' : 'AI is reading this photo...'
             : photo.error || 'No answer yet.',
-        images: [
-          {
-            id: photo.id,
-            src: fullImages[photo.id] ?? `data:image/jpeg;base64,${photo.thumbnail}`,
-            alt: `Photo captured at ${time}`,
-          },
-        ],
+        images: members.map((member, index) => ({
+          id: member.id,
+          src: fullImages[member.id] ?? `data:image/jpeg;base64,${member.thumbnail}`,
+          alt:
+            members.length > 1
+              ? `Photo ${index + 1} of ${members.length}`
+              : `Photo captured at ${time}`,
+        })),
         createdAt: `${dayLabel(created)}, ${time}`,
         processing,
         error: photo.error,
@@ -59,7 +63,9 @@ export function photosToChats(
           {
             id: `${photo.id}-user`,
             role: 'user' as const,
-            content: 'Photo sent for AI analysis.',
+            content: photo.photo_ids
+              ? `${photo.photo_ids.length} photos sent for AI analysis.`
+              : 'Photo sent for AI analysis.',
             timestamp: time,
           },
           ...(answered

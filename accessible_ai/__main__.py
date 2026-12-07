@@ -8,7 +8,7 @@ import socket
 import ssl
 from urllib.parse import urlsplit
 
-from .claude import find_claude
+from .claude import ClaudeChat, find_claude
 from .pipeline import CodexAnswer, DEFAULT_MODEL, DEFAULT_PROMPT, find_codex
 from .knowledge import KnowledgeBase
 from .page_check import AVAILABLE as PAGE_CHECK_AVAILABLE, check_page_png, live_outline
@@ -53,6 +53,14 @@ def validate_public_url(value):
 async def run(options):
     state = ResponseState()
     provider = CodexAnswer(options.model, options.timeout, demo=options.demo)
+    photo_directory = Path(options.photo_dir or
+                           Path(__file__).resolve().parents[1] / ".runtime" / "photos")
+    try:
+        if not options.demo:
+            find_claude()
+        chat_provider = ClaudeChat(photo_directory / "chats", timeout=options.timeout, demo=options.demo)
+    except RuntimeError:
+        chat_provider = None  # Without Claude Code, photos are answered one at a time by Codex.
     knowledge = KnowledgeBase(options.knowledge_file or
                               Path(__file__).resolve().parents[1] / ".runtime" / "knowledge.json")
     app = Application(state, provider, prompt=options.prompt, token=options.token,
@@ -62,8 +70,8 @@ async def run(options):
                       share_origin=options.public_url,
                       page_checker=check_page_png if PAGE_CHECK_AVAILABLE else None,
                       live_checker=live_outline if PAGE_CHECK_AVAILABLE else None,
-                      photos=PhotoStore(options.photo_dir or
-                                        Path(__file__).resolve().parents[1] / ".runtime" / "photos"))
+                      photos=PhotoStore(photo_directory),
+                      chat_provider=chat_provider)
     desktop = None
     context = None
     if options.cert:

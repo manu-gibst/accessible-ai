@@ -18,6 +18,10 @@ export interface GalleryPhoto {
   error: string;
   /** Base64 JPEG, 360px. */
   thumbnail: string;
+  /** On the first photo of a multi-photo chat: every photo in it, in order. */
+  photo_ids?: string[];
+  /** On the other photos of a multi-photo chat: the first photo, which holds the chat. */
+  merged_into?: string;
 }
 
 export interface ServerStatus {
@@ -331,40 +335,36 @@ export function useBackend() {
   }, []);
 
   /**
-   * Sends pending gallery photos to AI one at a time. The backend answers one photo per
-   * request, so several photos become several chats.
-   * UNIMPLEMENTED(multi-image-chat): one AI answer across several images in a single chat.
+   * Sends pending gallery photos to AI as one chat: one Claude Code session, one answer. The
+   * first id holds the chat. Resolves to the ids sent, or [] if the PC refused them.
    */
   const sendPhotosToAi = useCallback(
     async (ids: string[]): Promise<string[]> => {
-      const sent: string[] = [];
       setLastError('');
-      for (const id of ids) {
-        try {
-          await waitFor(() => !['generating', 'typing'].includes(statusRef.current?.phase ?? ''), 240_000);
-          if (!send({ type: 'gallery_like', id })) throw new Error('Connection lost. Try again.');
-          errorRef.current = '';
-          // The gallery update that marks the photo as Processing arrives after the like is
-          // accepted. Wait for it (or for a rejection) before waiting for the answer.
-          await waitFor(() => {
-            const photo = photosRef.current.find((item) => item.id === id);
-            if (errorRef.current) throw new Error(errorRef.current);
-            return !photo || photo.state !== 'Pending';
-          }, 20_000);
-          sent.push(id);
-          // Wait for this photo's answer (or failure, which returns it to Pending).
-          await waitFor(() => {
-            const photo = photosRef.current.find((item) => item.id === id);
-            return !photo || photo.ai_status !== 'processing';
-          }, 400_000);
-          const result = photosRef.current.find((item) => item.id === id);
-          if (result?.error) throw new Error(result.error);
-        } catch (error) {
-          setLastError(error instanceof Error ? error.message : String(error));
-          break;
-        }
+      const first = ids[0];
+      try {
+        await waitFor(() => !['generating', 'typing'].includes(statusRef.current?.phase ?? ''), 240_000);
+        errorRef.current = '';
+        if (!send({ type: 'gallery_like', ids })) throw new Error('Connection lost. Try again.');
+        // The gallery update that marks the photo as Processing arrives after the request is
+        // accepted. Wait for it (or for a rejection) before waiting for the answer.
+        await waitFor(() => {
+          const photo = photosRef.current.find((item) => item.id === first);
+          if (errorRef.current) throw new Error(errorRef.current);
+          return !photo || photo.state !== 'Pending';
+        }, 20_000);
+        // Wait for the answer (or a failure, which returns every photo to Pending).
+        await waitFor(() => {
+          const photo = photosRef.current.find((item) => item.id === first);
+          return !photo || photo.ai_status !== 'processing';
+        }, 400_000);
+        const result = photosRef.current.find((item) => item.id === first);
+        if (result?.error) throw new Error(result.error);
+        return ids;
+      } catch (error) {
+        setLastError(error instanceof Error ? error.message : String(error));
+        return [];
       }
-      return sent;
     },
     [send, waitFor]
   );

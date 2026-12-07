@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from accessible_ai.claude import Claude, find_claude
+from accessible_ai.claude import Claude, ClaudeChat, find_claude
 
 
 class DiscoveryTests(unittest.TestCase):
@@ -60,3 +60,48 @@ class ClaudeTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(TimeoutError):
                 await Claude(timeout=0.01).generate(b"image", "Solve it")
             process.kill.assert_called_once()
+
+
+class ClaudeChatTests(unittest.IsolatedAsyncioTestCase):
+    SESSION = "11111111-1111-4111-8111-111111111111"
+    CHAT = "a" * 32
+
+    async def run_answer(self, directory, images):
+        process = Mock(returncode=0)
+        process.communicate = AsyncMock(return_value=(json.dumps({"result": "Both"}).encode(), b""))
+        chat = ClaudeChat(directory)
+        with patch("accessible_ai.claude.find_claude", return_value=["claude.exe"]), patch(
+                "asyncio.create_subprocess_exec", new=AsyncMock(return_value=process)) as spawn:
+            answer = await chat.answer(self.CHAT, self.SESSION, images, "Compare")
+        return answer, spawn, process
+
+    async def test_first_turn_saves_every_picture_and_starts_a_named_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            answer, spawn, process = await self.run_answer(directory, [b"one", b"two"])
+            self.assertEqual(answer, "Both")
+            command = spawn.call_args.args
+            self.assertEqual(command[command.index("--session-id") + 1], self.SESSION)
+            self.assertNotIn("--no-session-persistence", command)
+            folder = Path(directory) / self.CHAT
+            self.assertEqual(spawn.call_args.kwargs["cwd"], str(folder))
+            self.assertEqual((folder / "picture-2.jpg").read_bytes(), b"two")
+            prompt = process.communicate.call_args.args[0].decode()
+            self.assertIn("all 2 images", prompt)
+            self.assertIn("picture-1.jpg, picture-2.jpg", prompt)
+            self.assertIn("Compare", prompt)
+
+    async def test_rejects_bad_ids_and_too_many_pictures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chat = ClaudeChat(directory)
+            with self.assertRaises(ValueError):
+                await chat.answer("../escape", self.SESSION, [b"x"], "")
+            with self.assertRaises(ValueError):
+                await chat.answer(self.CHAT, "not-a-uuid", [b"x"], "")
+            with self.assertRaises(ValueError):
+                await chat.answer(self.CHAT, self.SESSION, [b"x"] * 9, "")
+
+    async def test_remove_deletes_the_chat_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            await self.run_answer(directory, [b"one"])
+            ClaudeChat(directory).remove(self.CHAT)
+            self.assertFalse((Path(directory) / self.CHAT).exists())

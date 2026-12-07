@@ -6,7 +6,7 @@ import re
 import tempfile
 import threading
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 from PIL import Image
@@ -248,6 +248,61 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 publisher.cancel()
                 await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_several_photos_become_one_claude_chat_with_one_answer(self):
+        chat = Mock()
+        chat.start_session.return_value = "11111111-1111-4111-8111-111111111111"
+        chat.answer = AsyncMock(return_value="One answer for both")
+        chat.remove = Mock()
+        self.app.chat_provider = chat
+        with tempfile.TemporaryDirectory() as directory:
+            self.app.photos = PhotoStore(directory)
+            ids = [self.app.photos.add(image_bytes())["id"] for _ in range(2)]
+            publisher = asyncio.create_task(self.app.publish())
+            try:
+                async with connect(self.url + "?preview=1") as viewer:
+                    await viewer.recv()
+                    await viewer.recv()
+                    await viewer.send(json.dumps({"type": "gallery_like", "ids": ids,
+                                                  "prompt": "Compare"}))
+                    while True:
+                        gallery = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                        if gallery.get("type") == "gallery_list" and any(
+                                item["ai_status"] == "done" for item in gallery["photos"]):
+                            break
+                    by_id = {item["id"]: item for item in gallery["photos"]}
+                    self.assertEqual(by_id[ids[0]]["answer"], "One answer for both")
+                    self.assertEqual(by_id[ids[0]]["photo_ids"], ids)
+                    self.assertEqual(by_id[ids[1]]["merged_into"], ids[0])
+                    _, session, images, instruction = chat.answer.await_args.args
+                    self.assertEqual(session, "11111111-1111-4111-8111-111111111111")
+                    self.assertEqual(len(images), 2)
+                    self.assertIn("Compare", instruction)
+                    await viewer.send(json.dumps({"type": "gallery_remove", "id": ids[0]}))
+                    while True:
+                        gallery = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                        if gallery.get("type") == "gallery_list":
+                            break
+                    self.assertEqual(gallery["photos"], [])
+                    chat.remove.assert_called_once_with(ids[0])
+            finally:
+                publisher.cancel()
+                await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_several_photos_without_claude_chats_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.app.photos = PhotoStore(directory)
+            ids = [self.app.photos.add(image_bytes())["id"] for _ in range(2)]
+            async with connect(self.url + "?preview=1") as viewer:
+                await viewer.recv()
+                await viewer.recv()
+                await viewer.send(json.dumps({"type": "gallery_like", "ids": ids}))
+                while True:
+                    message = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                    if message.get("type") == "error":
+                        break
+                self.assertIn("Claude Code", message["message"])
+            self.assertEqual(self.app.photos.get(ids[0])["state"], "Pending")
 
     async def test_discard_releases_camera_for_a_new_photo_without_ai(self):
         async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
