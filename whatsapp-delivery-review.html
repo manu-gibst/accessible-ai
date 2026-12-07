@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accessible AI — WhatsApp answer delivery review</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0d1818; color: #edf7f2; }
+    body { max-width: 900px; margin: auto; padding: 28px 18px 60px; line-height: 1.55; }
+    h1 { line-height: 1.1; margin-bottom: 6px; } h2 { margin-top: 34px; }
+    .muted { color: #b9cfca; } .panel { background: #172929; border: 1px solid #35514b; border-radius: 14px; padding: 18px; margin-top: 18px; }
+    .status { display: inline-block; padding: 4px 10px; background: #204e3d; border-radius: 999px; font-weight: 650; }
+    table { border-collapse: collapse; width: 100%; } th, td { border-bottom: 1px solid #35514b; padding: 10px; text-align: left; vertical-align: top; }
+    a { color: #92e4c6; } code { background: #24403b; padding: 2px 5px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <span class="status">Recipient settings live · photo attachment staged</span>
+  <h1>WhatsApp answers</h1>
+  <p class="muted">Review record · 4 November 2026</p>
+
+  <div class="panel">
+    <strong>What you can do now</strong>
+    <p>Open the hosted app with your existing token link, refresh, then open Settings → WhatsApp answers. Enter up to five numbers with country codes, one per line, and save. One recipient is currently saved on the PC. The live backend still sends answer text only; the new photo attachment is ready in source for the next approved restart. Leave the list empty to turn delivery off.</p>
+  </div>
+
+  <h2>Where delivery works</h2>
+  <table>
+    <thead><tr><th>Answer source</th><th>WhatsApp delivery</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>PC image upload or screenshot</td><td>Ready after numbers are saved</td><td>The PC runs the linked WhatsApp Web session.</td></tr>
+      <tr><td>Liked gallery photo while PC connected</td><td>Ready after numbers are saved</td><td>The answer is sent once when processing finishes.</td></tr>
+      <tr><td>Cloud fallback while PC is off</td><td>Unavailable</td><td>The linked WhatsApp Web session cannot run from the Cloudflare Worker.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>What was checked</h2>
+  <p>Before deployment the app had no WhatsApp setting. After deployment the live page returned HTTP 200 with the setting, and the authenticated backend reported WhatsApp available with zero recipients. The linked session answered a read-only check. The final full Python suite passed 114 tests, the browser suite passed 14 tests, and the combined Node/Worker suite passed 11 tests. No test sent a real WhatsApp message or called a paid AI model.</p>
+  <p>An isolated review found and fixed three delivery risks: numbers removed while queued are skipped, a confirmed send remains successful if browser cleanup fails, and sender processes are stopped when a delivery task is cancelled. A failed or timed-out send can still have an uncertain outcome, so check the chat before trying again.</p>
+  <p>The photo change prepares a metadata-free JPEG. For a short answer, a fake WhatsApp client confirmed one image message with the answer as its caption. For a long answer, it confirmed an image message followed by the complete text. The full Python suite passed 116 tests. These are offline tests; no real image was sent to WhatsApp.</p>
+  <p>After a report that recipients were not saving, a live check showed zero recipients and no recipient file. The page now opens a separate PC-only settings connection, so Save works while the camera page is in cloud mode if the PC is online. An isolated browser test covered save, reload, clear, and cloud camera mode without sending any message. A read-only live browser check found the Save button enabled in cloud camera mode. A real recipient save on the user's phone remains to be confirmed.</p>
+
+  <h2>What needs a hand test</h2>
+  <ol>
+    <li>Add your own number in the hosted app Settings and save.</li>
+    <li>Ask Accessible AI a harmless question while the PC is connected.</li>
+    <li>After the photo change is deployed, confirm that the photo and answer arrive and Settings says “sent.” Long answers may arrive as two messages.</li>
+  </ol>
+  <p>If it says “failed,” the linked WhatsApp Web session may need relinking from the skill’s <code>wa.js login</code> command on the PC. A read-only session check succeeded during development, but a real send was deliberately left for you.</p>
+  <p class="muted">Recipient numbers are saved on the PC. Answer text is passed to the sender through standard input; the app does not save it in its settings file. WhatsApp itself retains sent messages in chat history. Cloud-only delivery would need a separate WhatsApp Business API setup.</p>
+</body>
+</html>

@@ -36,6 +36,10 @@ class ClaudeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await Claude().generate(b"image", "Solve it"), "The answer")
             command = spawn.call_args.args
             self.assertEqual(command[command.index("--tools") + 1], "Read")
+            self.assertEqual(command[command.index("--model") + 1], "claude-opus-5-5")
+            self.assertEqual(command[command.index("--effort") + 1], "medium")
+            self.assertEqual(command[command.index("--model") + 1], "claude-opus-5-5")
+            self.assertEqual(command[command.index("--effort") + 1], "medium")
             self.assertIn("Read the image at", process.communicate.call_args.args[0].decode())
 
     async def test_cli_error_is_not_treated_as_answer(self):

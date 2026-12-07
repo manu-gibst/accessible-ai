@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Accessible AI — server and outside-use review</title>
+  <style>
+    :root{color-scheme:light;--ink:#142536;--muted:#526879;--line:#d9e3e9;--bg:#eef4f6;--card:#fff;--teal:#087f79;--blue:#1a5cab;--amber:#ae6a12;--green:#137042}
+    *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,Segoe UI,sans-serif}main{max-width:1160px;margin:auto;padding:34px 26px 70px}header{background:#102c3a;color:#fff;border-radius:22px;padding:34px 38px;margin-bottom:22px}h1{font-size:clamp(1.8rem,4vw,3rem);line-height:1.1;margin:.15em 0}h2{margin:0 0 16px;font-size:1.45rem}h3{margin:0 0 9px;font-size:1.08rem}p{margin:0 0 13px}.eyebrow{font-size:.78rem;letter-spacing:.16em;text-transform:uppercase;color:#a6ded8;font-weight:700}.sub{color:#c7d8df;max-width:780px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}.card,section{background:var(--card);border:1px solid var(--line);border-radius:17px;padding:22px;margin-bottom:15px;box-shadow:0 2px 10px #173a4a0a}.card{margin:0}.value{font-weight:760;font-size:1.45rem;line-height:1.25}.label{font-size:.8rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:750}.small{font-size:.9rem;color:var(--muted)}.status{display:inline-block;border-radius:99px;padding:3px 10px;font-size:.78rem;font-weight:750}.passed{background:#dff3e8;color:var(--green)}.pending{background:#fff0d8;color:#87510e}.limited{background:#e5effb;color:var(--blue)}.flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:8px;margin:18px 0}.step{flex:1;min-width:165px;border:1px solid #b9d7dd;background:#f2faf9;border-radius:12px;padding:13px}.step strong{display:block}.arrow{align-self:center;color:var(--teal);font-weight:900;font-size:1.45rem}table{border-collapse:collapse;width:100%;font-size:.94rem}th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#eff5f7}tr:last-child td{border-bottom:0}code{font-family:Consolas,ui-monospace,monospace;font-size:.89em;background:#edf3f5;padding:2px 4px;border-radius:4px;overflow-wrap:anywhere}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#102c3a;color:#e9f7f4;padding:16px 18px;border-radius:10px;font-size:.9rem}pre code{background:transparent;color:inherit;padding:0}ol,ul{padding-left:22px;margin:6px 0 12px}li{margin:6px 0}a{color:#075eaa} .note{border-left:4px solid var(--amber);padding:12px 16px;background:#fff7ec;border-radius:0 9px 9px 0}.two{display:grid;grid-template-columns:1fr 1fr;gap:15px}.tag{color:var(--teal);font-weight:700}footer{color:var(--muted);font-size:.86rem;padding:10px 2px}@media(max-width:780px){.grid,.two{grid-template-columns:1fr}.arrow{display:none}main{padding:14px}header{padding:25px}}
+  </style>
+</head>
+<body><main>
+  <header><div class="eyebrow">Engineering field note · 28 October 2026</div><h1>Server connectivity and outside use</h1><p class="sub">Measured checks on the local demo, Contabo transport, and public page. This is a connection review; the proposed stable public route is prepared in code but has not been deployed.</p></header>
+
+  <div class="grid">
+    <div class="card"><div class="label">Contabo</div><div class="value">Healthy at review</div><p class="small">Nginx and SSH active; Nginx configuration test passed.</p><span class="status passed">Observed</span></div>
+    <div class="card"><div class="label">Private transport</div><div class="value">HTTP 200 + WS 101</div><p class="small">PC demo → loopback reverse SSH → VPS loopback, then stopped.</p><span class="status passed">Observed</span></div>
+    <div class="card"><div class="label">Stable public route</div><div class="value">Not yet live</div><p class="small">DNS, certificate, Nginx site, and Worker origin still need deployment.</p><span class="status pending">Pending</span></div>
+  </div>
+
+  <section><h2>What was actually checked</h2>
+    <table><thead><tr><th>Check</th><th>Result</th><th>Meaning and limit</th></tr></thead><tbody>
+      <tr><td>VPS service and capacity</td><td><span class="status passed">Pass</span> <code>nginx</code> and <code>ssh</code> active; <code>nginx -t</code> successful. Root filesystem 26/96 GB used (27%); memory about 6.0 GB available of 7.9 GB.</td><td>Healthy snapshot, not uptime or load testing. Existing Nginx sites were untouched.</td></tr>
+      <tr><td>Local demo to VPS</td><td><span class="status passed">Pass</span> Parent's prior test got HTTP 200 through <code>127.0.0.1:18765 → 127.0.0.1:8765</code>.</td><td>Proves reverse forwarding over the PC's outbound SSH path, with no public listener.</td></tr>
+      <tr><td>WebSocket and token through reverse SSH</td><td><span class="status passed">Pass</span> A fresh <code>--demo --no-desktop</code> run using the current main checkout code returned <code>401 Unauthorized</code> without a token, then <code>101 Switching Protocols</code> and an initial idle status frame with a disposable test token.</td><td>Current-code authentication and transport handshake through VPS loopback. It did not test public TLS, Worker proxying, an image, or a model. The disposable token was used only for this process and was not saved.</td></tr>
+      <tr><td>Cloudflare static page</td><td><span class="status passed">Pass</span> <code>https://manu.wiphk.com/</code> returned HTTP 200, <code>text/html</code>, 8,394 bytes.</td><td>The page being online does not prove the backend is reachable. No authenticated public WebSocket request was made in this review.</td></tr>
+      <tr><td>Prior XIAO field test</td><td><span class="status limited">Earlier live evidence</span> XIAO on phone hotspot; PC on campus Wi-Fi with ProtonVPN; temporary Quick Tunnel over WSS; JPEG and accept/ready buzzes passed.</td><td>Reported earlier in this project. It demonstrates cross-network operation with a temporary host, not the proposed stable Contabo route or battery-powered use.</td></tr>
+      <tr><td>Cleanup</td><td><span class="status passed">Pass</span> Test app and SSH connector stopped. No listeners on PC ports 8765/8766 or VPS port 18765 after test.</td><td>Site and VPS remain in their original operational state.</td></tr>
+    </tbody></table>
+  </section>
+
+  <section><h2>How outside use should work</h2><p>The wearable has 2.4 GHz Wi-Fi and no cellular radio. Outdoors, the phone supplies mobile data through its <strong>2.4 GHz hotspot</strong>. The PC can remain on a different network, including campus Wi-Fi with ProtonVPN, because both ends contact a public WSS route. The PC must remain powered on and run the app plus its outbound connector; the phone hotspot and mobile data must remain available.</p>
+    <div class="flow" role="img" aria-label="Wearable to phone hotspot to Cloudflare Worker to Contabo relay to PC app">
+      <div class="step"><strong>XIAO Sense</strong><small>Camera JPEG; status buzz</small></div><div class="arrow">→</div>
+      <div class="step"><strong>Phone hotspot</strong><small>2.4 GHz + mobile data</small></div><div class="arrow">→</div>
+      <div class="step"><strong>Cloudflare Worker</strong><small>Stable <code>manu.wiphk.com</code> client route</small></div><div class="arrow">→</div>
+      <div class="step"><strong>Contabo relay</strong><small>TLS Nginx to loopback</small></div><div class="arrow">→</div>
+      <div class="step"><strong>PC application</strong><small>Outbound reverse SSH connector</small></div>
+    </div>
+    <div class="note"><strong>Current state:</strong> the cross-network behavior was proven through a temporary Cloudflare Quick Tunnel, whose address changes and stops when its process stops. The stable Worker → Contabo origin shown here is a prepared design, not a deployed or end-to-end verified service.</div>
+  </section>
+
+  <div class="two"><section><h2>Safe repeat of the private transport check</h2><p>These commands are for an isolated demo. Use two terminals, with the project environment installed. Do not start the desktop hooks or a paid provider.</p>
+    <pre><code># PC terminal 1
+python -m accessible_ai --demo --no-desktop --host 127.0.0.1 --port 8765
+
+# PC terminal 2
+ssh -N -o ExitOnForwardFailure=yes -R 127.0.0.1:18765:127.0.0.1:8765 contabo
+
+# PC terminal 3: read-only check through SSH
+ssh contabo "curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:18765/"</code></pre><p>Expect <code>200</code>. Stop both long-running terminals with Ctrl+C, then verify that PC 8765 and VPS 18765 no longer listen. The temporary reverse SSH port is bound to VPS loopback only.</p></section>
+  <section><h2>Exact outside-use sequence after deployment</h2><ol>
+    <li>Deploy the isolated relay hostname, certificate, Nginx WebSocket proxy and Worker origin after a separate explicit deployment decision. Validate public HTTPS and authenticated WSS with the demo app first.</li>
+    <li>Provision the XIAO once for <code>manu.wiphk.com:443</code>, secure WebSocket, and the existing access token while keeping its phone hotspot Wi-Fi setting. Do not put credentials in a command history or report.</li>
+    <li>On each trip, turn on the phone hotspot in 2.4 GHz or compatibility mode, keep mobile data on, and power the wearable from its battery assembly after its power wiring has been tested.</li>
+    <li>Leave the PC on its available internet connection. From the project root, start <code>python scripts/host_contabo.py</code> with the existing <code>ACCESSIBLE_AI_TOKEN</code> in the PC environment. This starts the local app and outbound connector together; Ctrl+C stops both. The PC does not have to join the phone hotspot.</li>
+    <li>Confirm the XIAO reports Wi-Fi, TLS, authentication and WebSocket connected; press its button. Expect one accept buzz and two ready buzzes. If the page loads but no answer arrives, check the PC app and connector first.</li>
+  </ol><p class="small">Battery integration and outdoor power endurance remain untested. A phone hotspot can restrict client-to-client traffic, but the public WSS design does not rely on local client-to-client reachability.</p></section></div>
+
+  <section><h2>Deployment and operational boundaries</h2><ul>
+    <li>The project has prepared <code>scripts/host_contabo.py</code>, Nginx templates, and a Worker origin allowlist in the main checkout. No DNS record, certificate, Nginx site, Worker deployment, or VPS service was changed for this review.</li>
+    <li>Current app code checks <code>ACCESSIBLE_AI_TOKEN</code> for hosted requests. The WebSocket route should retain that shared token; a reachable local mode without a token is open to anyone who can access it. Keep the public origin and token handling under review before normal use.</li>
+    <li>The tested <code>contabo</code> SSH alias uses a root account. A dedicated restricted forwarding account and key should replace it before routine unattended operation.</li>
+    <li>The PC is still the compute host. A stable URL improves reconnection after a network change; it does not make the app available while the PC or connector is off.</li>
+  </ul></section>
+
+  <section><h2>Primary references</h2><ul>
+    <li><a href="https://wiki.seeedstudio.com/xiao_esp32s3_wifi_usage/">Seeed Studio: XIAO ESP32-S3 Wi-Fi, 2.4 GHz</a></li>
+    <li><a href="https://developers.cloudflare.com/tunnel/concepts/">Cloudflare: Quick Tunnel lifetime and changing address</a></li>
+    <li><a href="https://developers.cloudflare.com/network/websockets/">Cloudflare: proxied WebSockets</a> and <a href="https://developers.cloudflare.com/workers/runtime-apis/websockets/">Workers WebSocket API</a></li>
+    <li><a href="https://nginx.org/en/docs/http/websocket.html">Nginx: WebSocket proxy upgrade</a></li>
+    <li><a href="https://man.openbsd.org/ssh.1">OpenSSH: remote port forwarding (<code>-R</code>)</a></li>
+  </ul></section>
+  <footer>Snapshot review only · No production writes, model requests, secrets, or desktop hooks were used.</footer>
+</main></body></html>

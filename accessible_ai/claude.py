@@ -6,6 +6,8 @@ import shutil
 import tempfile
 
 
+CLAUDE_MODEL = "claude-opus-5-5"
+CLAUDE_EFFORT = "medium"
 DEFAULT_PROMPT = "Answer the question or task visible in this image. If it is unclear, explain what you can see and what information is missing. Return only the answer in plain text, suitable for typing into a textbox."
 
 
@@ -27,12 +29,15 @@ def find_claude():
 
 
 class Claude:
-    def __init__(self, model=None, timeout=180, demo=False):
-        self.model, self.timeout, self.demo = model, timeout, demo
+    def __init__(self, model=CLAUDE_MODEL, timeout=180, demo=False, effort=CLAUDE_EFFORT):
+        self.model, self.timeout, self.demo, self.effort = model, timeout, demo, effort
 
     async def generate(self, image, prompt):
         if self.demo:
             return "This is a demo response. Each keypress types the next character."
+        return await self.ask(image, prompt)
+
+    async def ask(self, image, prompt):
         command = find_claude()
         with tempfile.TemporaryDirectory(prefix="accessible-ai-") as directory:
             image_path = Path(directory) / "input.png"
@@ -46,6 +51,8 @@ class Claude:
             ]
             if self.model:
                 command += ["--model", self.model]
+            if self.effort:
+                command += ["--effort", self.effort]
             instruction = f"Read the image at {image_path.as_posix()} using the Read tool.\n{prompt or DEFAULT_PROMPT}"
             environment = os.environ.copy()
             environment.pop("CLAUDECODE", None)

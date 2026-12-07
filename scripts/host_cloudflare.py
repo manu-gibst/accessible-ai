@@ -29,6 +29,21 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 HOSTNAME = "manu.wiphk.com"
 ZONE_ID = "73c503f21d675020e0dccfaf162712a5"
+TOKEN_MIN_LENGTH = 16
+TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def access_token(environ=None):
+    environment = os.environ if environ is None else environ
+    token = environment.get("ACCESSIBLE_AI_TOKEN", "")
+    if not token:
+        raise RuntimeError("Set ACCESSIBLE_AI_TOKEN to a long random value before hosting.")
+    if len(token) < TOKEN_MIN_LENGTH or not TOKEN_PATTERN.fullmatch(token):
+        raise RuntimeError(
+            "ACCESSIBLE_AI_TOKEN must be at least 16 URL-safe characters "
+            "(A-Z, a-z, 0-9, -, _)."
+        )
+    return token
 
 
 def request_json(url, token=None, method="GET", payload=None):
@@ -235,13 +250,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--no-desktop", action="store_true")
-    parser.add_argument("--model", help="Claude generator model")
-    parser.add_argument("--review-model", help="Codex reviewer model")
-    parser.add_argument("--fallback-model", help="Codex fallback model")
+    parser.add_argument("--model", help="Codex model")
     options = parser.parse_args()
     app = tunnel = deployment = None
     try:
         require_free_port()
+        token = access_token()
         executable = connector()
         check_hostname()
         wrangler = ROOT / "deploy/node_modules/wrangler/bin/wrangler.js"
@@ -250,26 +264,26 @@ def main():
             raise RuntimeError("Install Node.js, then run 'npm ci --prefix deploy' first.")
         environment = os.environ.copy()
         for name in tuple(environment):
-            if name.startswith("CLOUDFLARE_API_TOKEN"):
+            if name.startswith("CLOUDFLARE_API_TOKEN") or name in {"TUNNEL_TOKEN", "ACCESSIBLE_AI_TOKEN"}:
                 environment.pop(name)
-        environment.pop("TUNNEL_TOKEN", None)
         environment["PYTHONIOENCODING"] = "utf-8"
+        app_environment = environment.copy()
+        app_environment["ACCESSIBLE_AI_TOKEN"] = token
         command = [sys.executable, "-m", "accessible_ai", "--host", "127.0.0.1", "--public-url", "https://" + HOSTNAME]
         if options.demo:
             command.append("--demo")
         if options.no_desktop:
             command.append("--no-desktop")
-        for name in ("model", "review_model", "fallback_model"):
-            value = getattr(options, name)
-            if value:
-                command.extend(["--" + name.replace("_", "-"), value])
-        app = start_with_output(command, cwd=ROOT, env=environment, creationflags=0x08000000 if os.name == "nt" else 0)
+        if options.model:
+            command.extend(["--model", options.model])
+        app = start_with_output(command, cwd=ROOT, env=app_environment, creationflags=0x08000000 if os.name == "nt" else 0)
         wait_for_app(app)
         tunnel = start_managed([executable, "tunnel", "--no-autoupdate", "--protocol", "http2", "--url", "http://127.0.0.1:8765"], env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", creationflags=0x08000000 if os.name == "nt" else 0)
         origin = wait_for_connector(tunnel)
         if app.poll() is not None:
             raise RuntimeError("The desktop app failed to start.")
         deploy_environment = os.environ.copy()
+        deploy_environment.pop("ACCESSIBLE_AI_TOKEN", None)
         deploy_environment["CI"] = "true"
         deploy_environment["WRANGLER_SEND_METRICS"] = "false"
         deployment = start_with_output([node, str(wrangler), "deploy", "--var", "DESKTOP_ORIGIN:" + origin], cwd=ROOT / "deploy", env=deploy_environment, creationflags=0x08000000 if os.name == "nt" else 0)
@@ -277,6 +291,7 @@ def main():
             raise subprocess.CalledProcessError(deployment.returncode, deployment.args)
         stop(deployment)
         deployment._output_thread.join(timeout=2)
+        print("Hosted page: append ?token=<your ACCESSIBLE_AI_TOKEN>. The XIAO uses the same value.", flush=True)
         print(f"Starting https://{HOSTNAME}. Keep this process and the PC running; Ctrl+C stops hosting.", flush=True)
         while True:
             if app.poll() is not None or tunnel.poll() is not None:

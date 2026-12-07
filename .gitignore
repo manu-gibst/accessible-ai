@@ -16,3 +16,6 @@ test-results/
 ISSUE-PROGRESS.md
 MORNING-HANDOFF.html
 QA_REVIEW.md
+
+# Third-party agent skill with no upstream license: local use only, do not commit
+.claude/skills/esp32-firmware-engineer/

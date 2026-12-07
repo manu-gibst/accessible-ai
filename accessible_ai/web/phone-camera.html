@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#05090a">
+  <title>Accessible AI · Phone camera</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #05090a; color: #eaf3ef; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; }
+    header { padding: max(14px, env(safe-area-inset-top)) 16px 14px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    header strong { font-size: 17px; }
+    #connection { font-size: 13px; color: #aebfba; }
+    video { display: block; width: 100%; min-height: 0; flex: 1; object-fit: contain; background: black; }
+    #controls { padding: 14px 16px max(20px, env(safe-area-inset-bottom)); }
+    button { width: 100%; min-height: 56px; border: 0; border-radius: 14px; background: #1e5c50; color: white; font: inherit; font-weight: 700; }
+    button:disabled { opacity: .5; }
+    #message { color: #aebfba; line-height: 1.4; }
+    #lock-touch { margin-top: 10px; background: #273b3c; }
+    #touch-shield { position: fixed; inset: 0; z-index: 10; background: #000; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 24px; padding: 24px; text-align: center; touch-action: none; user-select: none; }
+    #touch-shield[hidden] { display: none; }
+    #touch-shield p { color: #88938f; }
+    #unlock-hold { width: min(280px, 100%); background: #273b3c; touch-action: none; }
+  </style>
+</head>
+<body>
+  <header><strong>Phone camera</strong><span id="connection" role="status">Connecting…</span></header>
+  <video id="preview" autoplay muted playsinline></video>
+  <div id="controls"><button id="capture" type="button" disabled>Capture photo</button><button id="lock-touch" type="button" disabled>Dim screen &amp; lock touch</button><p id="message" role="status">Allow camera access, then leave this page open.</p></div>
+  <div id="touch-shield" hidden><p>Camera is still running. The screen must stay on. Android navigation gestures can still leave this page; use App pinning in Android settings to limit that.</p><button id="unlock-hold" type="button">Hold 2 seconds to unlock</button><p id="wake-status" role="status"></p></div>
+  <script>
+    const connection = document.getElementById('connection');
+    const message = document.getElementById('message');
+    const video = document.getElementById('preview');
+    const button = document.getElementById('capture');
+    const lockButton = document.getElementById('lock-touch');
+    const shield = document.getElementById('touch-shield');
+    const unlockButton = document.getElementById('unlock-hold');
+    const wakeStatus = document.getElementById('wake-status');
+    const token = new URLSearchParams(location.search).get('token') || '';
+    const backendKey = 'accessible-ai-backend';
+    const requestedBackend = new URLSearchParams(location.search).get('backend');
+    let backendMode = requestedBackend === 'cloud' ? 'cloud' : 'desktop';
+    try { if (!requestedBackend && localStorage.getItem(backendKey) === 'cloud') backendMode = 'cloud'; } catch {}
+    let socket, stream, frameTimer, reconnectTimer, sending = false, capturing = false, streamEnabled = false, registered = false;
+    let wakeLock, unlockTimer;
+    function send(payload) {
+      if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
+    }
+    function updateButton() {
+      button.disabled = !registered || !stream || socket?.readyState !== WebSocket.OPEN || capturing;
+      lockButton.disabled = !stream;
+    }
+    async function keepAwake() {
+      if (document.hidden || !stream || wakeLock) return;
+      if (!navigator.wakeLock?.request) {
+        wakeStatus.textContent = 'Wake lock is unavailable here. Set a longer screen timeout in your phone settings.';
+        return;
+      }
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeStatus.textContent = 'Screen will stay on while this page is visible.';
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      } catch {
+        wakeStatus.textContent = 'Could not keep the screen awake. Set a longer screen timeout in your phone settings.';
+      }
+    }
+    function registerIfReady() {
+      if (!registered && stream && socket?.readyState === WebSocket.OPEN) {
+        send({type: 'camera_register', source: 'phone'});
+        registered = true;
+        updateButton();
+      }
+    }
+    async function camera() {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        message.textContent = 'Camera access needs HTTPS. Open this page at manu.wiphk.com on the camera phone.';
+        return;
+      }
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({audio: false, video: {
+          facingMode: {ideal: 'environment'}, width: {ideal: 2592}, height: {ideal: 1944},
+          frameRate: {ideal: 30},
+        }});
+        video.srcObject = stream;
+        await video.play();
+        message.textContent = 'Camera ready. Keep this page open; capture from either phone.';
+        registerIfReady();
+        updateButton();
+        keepAwake();
+      } catch (error) {
+        message.textContent = `Camera unavailable: ${error.message}`;
+      }
+    }
+    function frame() {
+      if (!streamEnabled || !stream || video.readyState < 2 ||
+          socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 128000 || sending) return;
+      sending = true;
+      const canvas = document.createElement('canvas');
+      const scale = Math.min(1, 240 / video.videoWidth, 180 / video.videoHeight);
+      canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob(async blob => {
+        try {
+          if (!blob || blob.size > 70000 || socket?.bufferedAmount > 128000) return;
+          const data = await blobToBase64(blob);
+          send({type: 'stream_frame', data});
+        } finally { sending = false; }
+      }, 'image/jpeg', .5);
+    }
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(reader.result.split(',')[1]);
+        reader.onerror = () => reject(new Error('Could not read camera image.'));
+        reader.readAsDataURL(blob);
+      });
+    }
+    async function capture() {
+      if (!registered || !stream || capturing || socket?.readyState !== WebSocket.OPEN) return;
+      capturing = true; updateButton();
+      message.textContent = 'Capturing full-resolution photo…';
+      try {
+        const track = stream.getVideoTracks()[0];
+        let blob;
+        if ('ImageCapture' in window) {
+          try { blob = await new ImageCapture(track).takePhoto(); } catch { /* Canvas fallback below. */ }
+        }
+        if (!blob || blob.type !== 'image/jpeg') {
+          const canvas = document.createElement('canvas');
+          canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+          canvas.getContext('2d').drawImage(video, 0, 0);
+          blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .9));
+        }
+        if (!blob || blob.size > 10 * 1024 * 1024) throw new Error('Photo exceeds 10 MB. Try a lower camera resolution.');
+        const thumb = document.createElement('canvas');
+        thumb.width = 160; thumb.height = Math.round(160 * video.videoHeight / video.videoWidth);
+        thumb.getContext('2d').drawImage(video, 0, 0, thumb.width, thumb.height);
+        send({type: 'capture_photo', data: await blobToBase64(blob), thumbnail: thumb.toDataURL('image/jpeg', .55).split(',')[1]});
+        message.textContent = 'Photo sent. Check the gallery on the viewing phone.';
+      } catch (error) {
+        message.textContent = `Capture failed: ${error.message}`;
+      } finally { capturing = false; updateButton(); }
+    }
+    function connect() {
+      clearTimeout(reconnectTimer);
+      connection.textContent = 'Connecting…';
+      const params = new URLSearchParams();
+      if (token) params.set('token', token);
+      if (backendMode === 'cloud') params.set('backend', 'cloud');
+      const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+      socket = new WebSocket(`${scheme}://${location.host}/ws?${params}`);
+      socket.onopen = () => {
+        connection.textContent = 'Connected';
+        registerIfReady();
+        updateButton();
+      };
+      socket.onmessage = event => {
+        const incoming = JSON.parse(event.data);
+        if (incoming.type === 'status' && incoming.backend === 'cloud') {
+          backendMode = 'cloud';
+          try { localStorage.setItem(backendKey, 'cloud'); } catch {}
+          connection.textContent = 'Cloud connected';
+        }
+        if (incoming.type === 'stream_control') streamEnabled = incoming.enabled;
+        if (incoming.type === 'capture_request') capture();
+        if (incoming.type === 'gallery_captured') message.textContent = 'Photo saved to the gallery.';
+        if (incoming.type === 'error') message.textContent = incoming.message;
+      };
+      socket.onclose = () => {
+        connection.textContent = 'Disconnected'; streamEnabled = false; registered = false; updateButton();
+        reconnectTimer = setTimeout(connect, 2000);
+      };
+      socket.onerror = () => { connection.textContent = 'Connection failed'; };
+    }
+    button.onclick = capture;
+    lockButton.onclick = () => {
+      shield.hidden = false;
+      document.documentElement.requestFullscreen?.().catch(() => {});
+      keepAwake();
+    };
+    unlockButton.onpointerdown = event => {
+      event.preventDefault();
+      unlockButton.setPointerCapture(event.pointerId);
+      unlockButton.textContent = 'Keep holding…';
+      unlockTimer = setTimeout(() => {
+        shield.hidden = true;
+        if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+        unlockButton.textContent = 'Hold 2 seconds to unlock';
+        unlockTimer = null;
+      }, 2000);
+    };
+    function cancelUnlock() {
+      if (unlockTimer) clearTimeout(unlockTimer);
+      unlockTimer = null;
+      unlockButton.textContent = 'Hold 2 seconds to unlock';
+    }
+    unlockButton.onpointerup = cancelUnlock;
+    unlockButton.onpointercancel = cancelUnlock;
+    unlockButton.onlostpointercapture = cancelUnlock;
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) keepAwake(); });
+    addEventListener('pagehide', () => {
+      clearTimeout(frameTimer); clearTimeout(reconnectTimer);
+      cancelUnlock(); wakeLock?.release();
+      socket?.close(); stream?.getTracks().forEach(track => track.stop());
+    });
+    camera(); connect(); frameTimer = setInterval(frame, 200);
+  </script>
+</body>
+</html>

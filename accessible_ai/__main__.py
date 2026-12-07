@@ -1,16 +1,39 @@
 import argparse
 import asyncio
 import logging
+import os
 from pathlib import Path
+import re
 import socket
 import ssl
 from urllib.parse import urlsplit
 
-from .claude import Claude, DEFAULT_PROMPT, find_claude
-from .pipeline import (ReviewedAnswer, find_codex, DEFAULT_CLAUDE_MODEL,
-                       DEFAULT_REVIEW_MODEL, DEFAULT_FALLBACK_MODEL)
+from .claude import find_claude
+from .pipeline import CodexAnswer, DEFAULT_MODEL, DEFAULT_PROMPT, find_codex
+from .knowledge import KnowledgeBase
+from .photos import PhotoStore
 from .server import Application
 from .state import ResponseState
+from .whatsapp import WhatsAppDelivery
+
+
+TOKEN_MIN_LENGTH = 16
+TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def validate_access_token(value):
+    if not value:
+        return ""
+    if len(value) < TOKEN_MIN_LENGTH or not TOKEN_PATTERN.fullmatch(value):
+        raise ValueError(
+            "ACCESSIBLE_AI_TOKEN must be at least 16 URL-safe characters "
+            "(A-Z, a-z, 0-9, -, _)."
+        )
+    return value
+
+
+def access_token():
+    return validate_access_token(os.environ.get("ACCESSIBLE_AI_TOKEN", ""))
 
 
 def validate_public_url(value):
@@ -28,18 +51,26 @@ def validate_public_url(value):
 
 async def run(options):
     state = ResponseState()
-    provider = (Claude(demo=True) if options.demo else
-                ReviewedAnswer(options.model, options.review_model,
-                               options.fallback_model, options.timeout))
-    app = Application(state, provider, prompt=options.prompt)
+    provider = CodexAnswer(options.model, options.timeout, demo=options.demo)
+    knowledge = KnowledgeBase(options.knowledge_file or
+                              Path(__file__).resolve().parents[1] / ".runtime" / "knowledge.json")
+    app = Application(state, provider, prompt=options.prompt, token=options.token,
+                      knowledge=knowledge,
+                      manual_camera_submit=options.manual_camera_submit,
+                      whatsapp=None if options.demo else WhatsAppDelivery(),
+                      share_origin=options.public_url,
+                      photos=PhotoStore(options.photo_dir or
+                                        Path(__file__).resolve().parents[1] / ".runtime" / "photos"))
     desktop = None
     context = None
     if options.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(options.cert, options.key)
     if not options.demo:
-        find_claude()
-        find_codex()
+        try:
+            find_codex()
+        except RuntimeError:
+            find_claude()  # Codex is optional while Claude Code can answer.
     if not options.no_desktop:
         from .desktop import Desktop
         loop = asyncio.get_running_loop()
@@ -60,7 +91,7 @@ async def run(options):
         print(f"Public URL: {options.public_url.rstrip('/')}/", flush=True)
     print("Top-right: capture | Bottom-left: start/resume | Ctrl+V: paste remainder | Escape: pause | Ctrl+C here: quit", flush=True)
     if options.demo:
-        print("DEMO: uses a fixed response without calling Claude.", flush=True)
+        print("DEMO: uses a fixed response without calling Codex.", flush=True)
     try:
         await app.run(options.host, options.port, context)
     finally:
@@ -73,18 +104,24 @@ def main():
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--public-url", help="Public HTTPS address of a reverse proxy or Cloudflare Tunnel")
-    parser.add_argument("--model", default=DEFAULT_CLAUDE_MODEL, help="Claude generator model")
-    parser.add_argument("--review-model", default=DEFAULT_REVIEW_MODEL, help="Codex reviewer model")
-    parser.add_argument("--fallback-model", default=DEFAULT_FALLBACK_MODEL, help="Codex fallback model")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Codex model")
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--dwell", type=float, default=0.45, help="Seconds to dwell in a corner")
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)
     parser.add_argument("--prompt-file", type=Path, help="UTF-8 instructions for both input sources")
+    parser.add_argument("--knowledge-file", type=Path, help="Local extracted-document store")
+    parser.add_argument("--photo-dir", type=Path, help="Directory for captured wearable photos")
+    parser.add_argument("--manual-camera-submit", action="store_true",
+                        help="Stage wearable photos until the app page submits them")
     parser.add_argument("--no-desktop", action="store_true", help="Serve phone uploads without keyboard hooks or screenshots")
-    parser.add_argument("--demo", action="store_true", help="Use a fixed answer without calling Claude")
+    parser.add_argument("--demo", action="store_true", help="Use a fixed answer without calling Codex")
     parser.add_argument("--cert", help="TLS certificate PEM file")
     parser.add_argument("--key", help="TLS private key PEM file")
     options = parser.parse_args()
+    try:
+        options.token = access_token()
+    except ValueError as error:
+        parser.error(str(error))
     if options.public_url:
         try:
             options.public_url = validate_public_url(options.public_url)

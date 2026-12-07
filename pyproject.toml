@@ -7,7 +7,7 @@ name = "accessible-ai"
 version = "0.1.0"
 description = "Reviewed image-to-answer responses with user-paced Windows typing"
 requires-python = ">=3.11"
-dependencies = ["Pillow>=11,<13", "websockets>=15,<17"]
+dependencies = ["Pillow>=11,<13", "websockets>=15,<17", "pypdf>=6,<7"]
 
 [project.optional-dependencies]
 test = ["httpx>=0.28,<1", "playwright>=1.50,<2"]
@@ -16,4 +16,7 @@ test = ["httpx>=0.28,<1", "playwright>=1.50,<2"]
 accessible-ai = "accessible_ai.__main__:main"
 
 [tool.setuptools.package-data]
-accessible_ai = ["web/*.html"]
+accessible_ai = ["web/*.html", "web/_next/**/*", "web/vendor/**/*"]
+
+[tool.setuptools.packages.find]
+include = ["accessible_ai*"]

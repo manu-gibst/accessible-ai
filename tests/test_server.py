@@ -2,6 +2,8 @@ import asyncio
 import base64
 from io import BytesIO
 import json
+import re
+import tempfile
 import unittest
 from unittest.mock import AsyncMock
 
@@ -9,8 +11,10 @@ import httpx
 from PIL import Image
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
+from websockets.exceptions import InvalidStatus
 
-from accessible_ai.server import Application, normalize_image
+from accessible_ai.server import Application, normalize_image, preview_jpeg
+from accessible_ai.photos import PhotoStore
 from accessible_ai.state import ResponseState
 
 
@@ -25,7 +29,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.claude = AsyncMock()
         self.claude.generate.return_value = "Image answer"
         self.state = ResponseState()
-        self.app = Application(self.state, self.claude)
+        self.app = Application(self.state, self.claude, manual_camera_submit=True)
         self.server = await serve(self.app.connection, "127.0.0.1", 0,
                                   process_request=self.app.http_request)
         self.port = self.server.sockets[0].getsockname()[1]
@@ -37,32 +41,377 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         if self.app.job:
             await self.app.job
 
-    async def test_http_page_is_served_without_pairing_controls(self):
+    async def test_classic_page_is_served_without_pairing_controls(self):
         async with httpx.AsyncClient() as client:
-            response = await client.get(f"http://127.0.0.1:{self.port}/")
+            response = await client.get(f"http://127.0.0.1:{self.port}/classic")
             self.assertEqual(response.status_code, 200)
             self.assertIn("Take a photo", response.text)
             self.assertNotIn("Pairing token", response.text)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    async def test_clearlens_page_and_its_static_files_are_served(self):
+        async with httpx.AsyncClient() as client:
+            page = await client.get(f"http://127.0.0.1:{self.port}/")
+            self.assertEqual(page.status_code, 200)
+            self.assertIn("ClearLens AI", page.text)
+            self.assertNotIn("Pairing token", page.text)
+            script = re.search(r'src="(/_next/static/[^"]+\.js)"', page.text).group(1)
+            asset = await client.get(f"http://127.0.0.1:{self.port}{script}")
+            self.assertEqual(asset.status_code, 200)
+            self.assertTrue(asset.headers["Content-Type"].startswith("text/javascript"))
+            missing = await client.get(f"http://127.0.0.1:{self.port}/_next/missing.js")
+            self.assertEqual(missing.status_code, 404)
+        # Send literal ../ segments, which an HTTP client library would normalize away.
+        for path in ("/_next/../classic.html", "/_next/static/../../classic.html"):
+            reader, writer = await asyncio.open_connection("127.0.0.1", self.port)
+            writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
+            await writer.drain()
+            status_line = (await reader.readline()).decode()
+            writer.close()
+            self.assertIn(" 404 ", status_line, path)
 
     async def test_socket_connects_without_pairing(self):
         async with connect(self.url) as websocket:
             self.assertEqual(json.loads(await websocket.recv())["phase"], "idle")
         self.claude.generate.assert_not_called()
 
+    async def test_knowledge_upload_reaches_next_photo_and_can_be_cleared(self):
+        publisher = asyncio.create_task(self.app.publish())
+        try:
+            async with connect(self.url + "?preview=1") as websocket:
+                await websocket.recv()
+                await websocket.recv()  # camera_state
+                await websocket.send(json.dumps({"type": "knowledge_status"}))
+                self.assertEqual(json.loads(await websocket.recv())["documents"], [])
+                await websocket.send(json.dumps({
+                    "type": "knowledge_replace",
+                    "files": [{"name": "lesson.md", "data": base64.b64encode(b"The answer is 42.").decode()}],
+                }))
+                status = json.loads(await websocket.recv())
+                self.assertEqual(status["documents"], ["lesson.md"])
+                await websocket.send(json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode()}))
+                while True:
+                    message = json.loads(await asyncio.wait_for(websocket.recv(), 2))
+                    if message.get("phase") == "ready":
+                        break
+                snapshot = self.claude.generate.call_args.args[2]
+                self.assertEqual(snapshot.documents[0][0], "lesson.md")
+                await websocket.send(json.dumps({"type": "knowledge_clear"}))
+                self.assertEqual(json.loads(await websocket.recv())["documents"], [])
+        finally:
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
+
     async def test_upload_triggers_generation_and_status_broadcast(self):
         publisher = asyncio.create_task(self.app.publish())
         try:
-            async with connect(self.url) as websocket:
+            async with connect(self.url + "?preview=1") as websocket:
                 self.assertEqual(json.loads(await websocket.recv())["phase"], "idle")
+                await websocket.recv()  # camera_state
                 await websocket.send(json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode(), "prompt": "Solve this"}))
                 for attempt in range(10):
                     message = json.loads(await asyncio.wait_for(websocket.recv(), 2))
-                    if message["phase"] == "ready":
+                    if message.get("phase") == "ready":
                         break
                 self.assertEqual(message["response"], "Image answer")
                 self.claude.generate.assert_awaited_once()
                 self.assertEqual(self.claude.generate.call_args.args[1], "Solve this")
+        finally:
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_formatted_answer_keeps_plain_text_for_typing(self):
+        self.claude.generate.return_value = "## Proof\n\n1. **Base case:** $2^2=4>3$."
+        publisher = asyncio.create_task(self.app.publish())
+        try:
+            async with connect(self.url + "?preview=1") as websocket:
+                await websocket.recv()
+                await websocket.recv()  # camera_state
+                await websocket.send(json.dumps({
+                    "type": "image", "data": base64.b64encode(image_bytes()).decode(),
+                }))
+                while True:
+                    message = json.loads(await asyncio.wait_for(websocket.recv(), 2))
+                    if message.get("phase") == "ready":
+                        break
+                self.assertEqual(message["formatted_response"],
+                                 "## Proof\n\n1. **Base case:** $2^2=4>3$.")
+                self.assertEqual(message["response"], "Proof\n\n1. Base case: 2^2=4>3.")
+                self.assertEqual(self.state.text, message["response"])
+        finally:
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_camera_upload_still_generates_without_manual_submit_flag(self):
+        self.app.manual_camera_submit = False
+        publisher = asyncio.create_task(self.app.publish())
+        try:
+            async with connect(self.url) as camera:
+                await camera.recv()
+                await camera.send(json.dumps({
+                    "type": "image", "data": base64.b64encode(image_bytes()).decode(),
+                }))
+                while True:
+                    message = json.loads(await asyncio.wait_for(camera.recv(), 2))
+                    if message.get("phase") == "ready":
+                        break
+                self.claude.generate.assert_awaited_once()
+                self.assertIsNone(self.app.staged_photo)
+        finally:
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_photo_preview_reaches_browser_viewer_but_not_camera_client(self):
+        publisher = asyncio.create_task(self.app.publish())
+        try:
+            async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+                await viewer.recv()
+                await viewer.recv()  # camera_state
+                await camera.recv()
+                await camera.send(json.dumps({
+                    "type": "image", "data": base64.b64encode(image_bytes()).decode(),
+                }))
+                preview = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+                self.assertEqual(preview["type"], "image_preview")
+                self.assertTrue(preview["staged"])
+                self.claude.generate.assert_not_called()
+                self.assertEqual(self.state.snapshot()["request_id"], 0)
+                await viewer.send(json.dumps({
+                    "type": "submit_camera", "capture_id": preview["capture_id"],
+                }))
+                viewer_messages = [preview]
+                camera_messages = []
+                while not any(item.get("phase") == "ready" for item in viewer_messages):
+                    viewer_messages.append(json.loads(await asyncio.wait_for(viewer.recv(), 2)))
+                while not any(item.get("phase") == "ready" for item in camera_messages):
+                    camera_messages.append(json.loads(await asyncio.wait_for(camera.recv(), 2)))
+                previews = [item for item in viewer_messages if item["type"] == "image_preview"]
+                self.assertEqual(len(previews), 1)
+                self.assertEqual(previews[0]["request_id"], 1)
+                with Image.open(BytesIO(base64.b64decode(previews[0]["data"]))) as image:
+                    self.assertEqual(image.format, "JPEG")
+                    self.assertEqual(image.size, (8, 8))
+                    self.assertFalse(image.info.get("exif"))
+                self.assertEqual(sum(item["type"] == "camera_submitted"
+                                     for item in camera_messages), 1)
+                self.assertTrue(all(item["type"] in {"status", "camera_submitted"}
+                                    for item in camera_messages))
+        finally:
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_capture_gallery_stream_and_ai_result(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.app.photos = PhotoStore(directory)
+            publisher = asyncio.create_task(self.app.publish())
+            try:
+                async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+                    await viewer.recv()  # status
+                    await viewer.recv()  # camera_state
+                    await camera.recv()  # status
+                    await viewer.send(json.dumps({"type": "stream_subscribe", "enabled": True}))
+                    self.assertEqual(json.loads(await camera.recv()),
+                                     {"type": "stream_control", "enabled": True})
+                    jpeg = BytesIO()
+                    Image.new("RGB", (160, 120), "red").save(jpeg, "JPEG")
+                    encoded = base64.b64encode(jpeg.getvalue()).decode()
+                    await camera.send(json.dumps({"type": "stream_frame", "data": encoded}))
+                    self.assertEqual(json.loads(await viewer.recv())["type"], "stream_frame")
+                    await camera.send(json.dumps({"type": "capture_photo", "data": encoded}))
+                    captured = json.loads(await camera.recv())
+                    self.assertEqual(captured["type"], "gallery_captured")
+                    gallery = json.loads(await viewer.recv())
+                    self.assertEqual(gallery["photos"][0]["state"], "Pending")
+                    photo_id = captured["id"]
+                    await viewer.send(json.dumps({"type": "gallery_like", "id": photo_id}))
+                    while True:
+                        gallery = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+                        if gallery.get("type") == "gallery_list" and gallery["photos"][0]["ai_status"] == "done":
+                            break
+                    self.assertEqual(gallery["photos"][0]["ai_status"], "done")
+                    self.assertEqual(gallery["photos"][0]["state"], "Processing")
+                    self.assertEqual(gallery["photos"][0]["answer"], "Image answer")
+                    await viewer.send(json.dumps({"type": "gallery_finish", "id": photo_id}))
+                    while True:
+                        gallery = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+                        if gallery.get("type") == "gallery_list":
+                            break
+                    self.assertEqual(gallery["photos"][0]["state"], "Finished")
+                    await viewer.send(json.dumps({"type": "gallery_remove", "id": photo_id}))
+                    while True:
+                        gallery = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+                        if gallery.get("type") == "gallery_list":
+                            break
+                    self.assertEqual(gallery["photos"], [])
+            finally:
+                publisher.cancel()
+                await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_discard_releases_camera_for_a_new_photo_without_ai(self):
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await viewer.recv()
+            await viewer.recv()  # camera_state
+            await camera.recv()
+            photo = json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode()})
+            await camera.send(photo)
+            first = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+            await viewer.send(json.dumps({
+                "type": "discard_camera", "capture_id": first["capture_id"],
+            }))
+            self.assertEqual(json.loads(await asyncio.wait_for(viewer.recv(), 2))["type"],
+                             "camera_discarded")
+            self.assertEqual(json.loads(await asyncio.wait_for(camera.recv(), 2))["type"],
+                             "error")
+            await camera.send(photo)
+            second = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+            self.assertGreater(second["capture_id"], first["capture_id"])
+            self.claude.generate.assert_not_called()
+
+    async def test_new_camera_photo_replaces_pending_photo_without_ai(self):
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await viewer.recv()
+            await viewer.recv()  # camera_state
+            await camera.recv()
+            first_image = json.dumps({
+                "type": "image", "data": base64.b64encode(image_bytes()).decode(),
+            })
+            output = BytesIO()
+            Image.new("RGB", (16, 12), "blue").save(output, "PNG")
+            second_image = json.dumps({
+                "type": "image", "data": base64.b64encode(output.getvalue()).decode(),
+            })
+            await camera.send(first_image)
+            first = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+            await camera.send(second_image)
+            second = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+            self.assertGreater(second["capture_id"], first["capture_id"])
+            with Image.open(BytesIO(base64.b64decode(second["data"]))) as preview:
+                self.assertEqual(preview.size, (16, 12))
+            self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+            self.claude.generate.assert_not_called()
+
+    async def test_camera_can_stage_next_photo_while_previous_answer_generates(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def generate(image, prompt):
+            if not started.is_set():
+                started.set()
+                await release.wait()
+                return "First answer"
+            return "Second answer"
+
+        async def receive_until(websocket, predicate):
+            while True:
+                message = json.loads(await asyncio.wait_for(websocket.recv(), 3))
+                if predicate(message):
+                    return message
+
+        self.claude.generate.side_effect = generate
+        publisher = asyncio.create_task(self.app.publish())
+        try:
+            async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+                await viewer.recv()
+                await viewer.recv()  # camera_state
+                await camera.recv()
+                photo = json.dumps({
+                    "type": "image", "data": base64.b64encode(image_bytes()).decode(),
+                })
+                await camera.send(photo)
+                first = await receive_until(viewer, lambda item: item["type"] == "image_preview")
+                await viewer.send(json.dumps({
+                    "type": "submit_camera", "capture_id": first["capture_id"],
+                }))
+                accepted = await receive_until(camera,
+                                               lambda item: item["type"] == "camera_submitted")
+                self.assertEqual(accepted["request_id"], 1)
+                await asyncio.wait_for(started.wait(), 3)
+                await camera.send(photo)
+                second = await receive_until(viewer, lambda item:
+                                             item["type"] == "image_preview" and
+                                             item.get("capture_id") != first["capture_id"])
+                self.assertEqual(self.state.snapshot()["phase"], "generating")
+                self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+                release.set()
+                ready = await receive_until(camera, lambda item:
+                                            item.get("phase") == "ready" and
+                                            item["request_id"] == 1)
+                self.assertEqual(ready["response"], "First answer")
+                self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+                await viewer.send(json.dumps({
+                    "type": "submit_camera", "capture_id": second["capture_id"],
+                }))
+                second_accepted = await receive_until(camera,
+                                                      lambda item: item["type"] == "camera_submitted" and
+                                                      item["request_id"] == 2)
+                self.assertEqual(second_accepted["request_id"], 2)
+                second_ready = await receive_until(camera, lambda item:
+                                                   item.get("phase") == "ready" and
+                                                   item["request_id"] == 2)
+                self.assertEqual(second_ready["response"], "Second answer")
+                self.assertEqual(self.claude.generate.await_count, 2)
+        finally:
+            release.set()
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_staged_camera_does_not_receive_another_clients_answer_status(self):
+        publisher = asyncio.create_task(self.app.publish())
+        try:
+            async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+                await viewer.recv()
+                await viewer.recv()  # camera_state
+                await camera.recv()
+                photo = json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode()})
+                await camera.send(photo)
+                staged = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+                await viewer.send(photo)  # A direct page upload can still generate an answer.
+                while True:
+                    message = json.loads(await asyncio.wait_for(viewer.recv(), 2))
+                    if message.get("phase") == "ready":
+                        break
+                with self.assertRaises(TimeoutError):
+                    await asyncio.wait_for(camera.recv(), 0.2)
+                await viewer.send(json.dumps({
+                    "type": "submit_camera", "capture_id": staged["capture_id"],
+                }))
+                while True:
+                    message = json.loads(await asyncio.wait_for(camera.recv(), 2))
+                    if message.get("phase") == "ready":
+                        break
+                self.assertEqual(self.claude.generate.await_count, 2)
+        finally:
+            publisher.cancel()
+            await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_generating_status_is_published_before_the_provider_finishes(self):
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def gate(image, prompt):
+            started.set()
+            await release.wait()
+            return "Image answer"
+
+        self.claude.generate.side_effect = gate
+        publisher = asyncio.create_task(self.app.publish())
+        try:
+            async with connect(self.url + "?preview=1") as websocket:
+                await websocket.recv()
+                await websocket.recv()  # camera_state
+                await websocket.send(json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode()}))
+                while True:
+                    message = json.loads(await asyncio.wait_for(websocket.recv(), 2))
+                    if message.get("phase") == "generating":
+                        break
+                self.assertEqual(message["request_id"], 1)
+                await asyncio.wait_for(started.wait(), 2)
+                release.set()
+                while True:
+                    message = json.loads(await asyncio.wait_for(websocket.recv(), 2))
+                    if message.get("phase") == "ready":
+                        break
+                self.assertEqual(message["request_id"], 1)
         finally:
             publisher.cancel()
             await asyncio.gather(publisher, return_exceptions=True)
@@ -79,13 +428,14 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_identical_consecutive_answers_always_publish_completion(self):
         publisher = asyncio.create_task(self.app.publish())
         try:
-            async with connect(self.url) as websocket:
+            async with connect(self.url + "?preview=1") as websocket:
                 await websocket.recv()
+                await websocket.recv()  # camera_state
                 for request_number in range(2):
                     await websocket.send(json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode()}))
                     while True:
                         message = json.loads(await asyncio.wait_for(websocket.recv(), 1))
-                        if message["phase"] == "ready":
+                        if message.get("phase") == "ready":
                             break
                     self.assertEqual(message["response"], "Image answer")
                 self.assertEqual(self.claude.generate.await_count, 2)
@@ -109,7 +459,66 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("timed out", self.state.snapshot()["message"])
 
 
+class AuthenticatedServerTests(unittest.IsolatedAsyncioTestCase):
+    TOKEN = "correct-token-1234"
+
+    async def asyncSetUp(self):
+        self.provider = AsyncMock()
+        self.provider.generate.return_value = "Image answer"
+        self.state = ResponseState()
+        self.app = Application(self.state, self.provider, token=self.TOKEN)
+        self.server = await serve(self.app.connection, "127.0.0.1", 0,
+                                  process_request=self.app.http_request)
+        self.port = self.server.sockets[0].getsockname()[1]
+        self.url = f"ws://127.0.0.1:{self.port}/ws"
+
+    async def asyncTearDown(self):
+        self.server.close()
+        await self.server.wait_closed()
+        if self.app.job:
+            await self.app.job
+
+    async def test_missing_token_is_rejected(self):
+        with self.assertRaises(InvalidStatus) as raised:
+            async with connect(self.url):
+                pass
+        self.assertEqual(raised.exception.response.status_code, 401)
+
+    async def test_wrong_token_is_rejected(self):
+        with self.assertRaises(InvalidStatus) as raised:
+            async with connect(self.url + "?token=wrong-token-1234"):
+                pass
+        self.assertEqual(raised.exception.response.status_code, 401)
+
+    async def test_query_token_is_accepted(self):
+        async with connect(self.url + "?token=" + self.TOKEN) as websocket:
+            self.assertEqual(json.loads(await websocket.recv())["phase"], "idle")
+
+    async def test_bearer_token_is_accepted(self):
+        async with connect(
+            self.url,
+            additional_headers={"Authorization": "Bearer " + self.TOKEN},
+        ) as websocket:
+            self.assertEqual(json.loads(await websocket.recv())["phase"], "idle")
+
+    async def test_page_with_token_query_is_served(self):
+        async with httpx.AsyncClient() as client:
+            response = await client.get(
+                f"http://127.0.0.1:{self.port}/?token={self.TOKEN}"
+            )
+            self.assertEqual(response.status_code, 200)
+
+
 class ImageTests(unittest.TestCase):
+    def test_preview_preserves_qxga_resolution(self):
+        source = BytesIO()
+        Image.new("RGB", (2048, 1536), "white").save(source, "PNG")
+        result = preview_jpeg(normalize_image(source.getvalue()))
+        with Image.open(BytesIO(result)) as image:
+            self.assertEqual(image.format, "JPEG")
+            self.assertEqual(image.size, (2048, 1536))
+            self.assertFalse(image.info.get("exif"))
+
     def test_image_normalizes_and_strips_metadata(self):
         result = normalize_image(image_bytes())
         with Image.open(BytesIO(result)) as image:
