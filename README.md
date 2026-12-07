@@ -54,11 +54,13 @@ The app page at `/` is the ClearLens AI interface (`web-ui/`): a camera screen w
 - **All AI Chats** are the PC's gallery photos that were sent to AI. Opening one shows the photo and its answer; **Delete** removes it from the PC.
 - **Settings** manages the camera source (with the other-phone link), WhatsApp recipients, and the knowledge base (an upload replaces it).
 
-Some parts of the design have no backend yet and appear disabled with an "Unimplemented" badge: Image Reviewer, text-only chats, follow-up questions, and one answer for several images. The knowledge base is replace-all or clear-all by design. List them with `grep -rn "UNIMPLEMENTED" web-ui`. The previous page remains at `/classic`.
+While the camera screen is open, the PC checks the live preview for a paper page. When it sees a page with all four corners inside the frame, the screen shows a green outline on the page and a **Page detected** chip; when it does not, nothing is shown. This never blocks **Snap** and works for the wearable, another phone, and this device's camera (PC mode only; the cloud fallback has no check).
+
+Some parts of the design have no backend yet and appear disabled with an "Unimplemented" badge: text-only chats, follow-up questions, and one answer for several images. The knowledge base is replace-all or clear-all by design. List them with `grep -rn "UNIMPLEMENTED" web-ui`. The previous page remains at `/classic`.
 
 To change the interface, edit `web-ui/` and run `npm ci && npm run build` there. The built files are committed under `accessible_ai/web/`, so running the app needs no Node.
 
-### Page check on staged photos
+### Page check on staged photos (classic page)
 
 When a camera photo is staged, the app checks whether the A4 page is well enough in frame and shows **Photo OK** or **Retake photo** under the preview, with the detected page outline, corners and text area drawn on the photo (dashed corners are outside the frame: placed where the page edges seen in the photo meet, or from the A4 shape). The check is advisory: **Submit photo** always works. It uses OpenCV and runs on this PC. To compare it with your own labeled photos, put them in `.runtime/quality-bench/good/` and `bad/` and run `.\.venv\Scripts\python scripts\page_bench.py .runtime\quality-bench --overlay`.
 

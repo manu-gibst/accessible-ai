@@ -8,16 +8,22 @@ import {
   ImagePlus,
   Loader2,
   Send,
+  ScanLine,
   Settings,
-  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { CAMERA_SOURCE_LABELS } from '@/lib/camera-sources';
 import type { Backend } from '@/lib/backend';
 import type { CameraSourceOption } from '@/lib/types';
-import { UnimplementedBadge } from './UnimplementedBadge';
+import { PageOutline } from './PageOutline';
 
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+/** The outline is hidden when no page check has arrived for this long (stream stopped, PC busy). */
+const OUTLINE_STALE_MS = 2500;
+/** This browser's own camera is checked about twice a second, on frames of at most 640 x 480. */
+const PROBE_INTERVAL_MS = 500;
+const PROBE_MAX_WIDTH = 640;
+const PROBE_MAX_HEIGHT = 480;
 
 interface CameraPreviewViewProps {
   backend: Backend;
@@ -47,8 +53,12 @@ export function CameraPreviewView({
   const [deviceCameraError, setDeviceCameraError] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const imageRef = useRef<HTMLImageElement>(null);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [previewBox, setPreviewBox] = useState({ width: 0, height: 0 });
+  const [staleOutlineAt, setStaleOutlineAt] = useState<number | null>(null);
 
-  const { subscribeStream, connected } = backend;
+  const { subscribeStream, connected, probePage, pageLive } = backend;
 
   // Collected pictures are the photos waiting on the PC (state Pending), oldest first.
   const collected = backend.photos.filter((photo) => photo.state === 'Pending').reverse();
@@ -88,6 +98,59 @@ export function CameraPreviewView({
       stream?.getTracks().forEach((track) => track.stop());
     };
   }, [cameraSource]);
+
+  // Follow the size of the preview box so the outline can be mapped onto the cropped frame.
+  useEffect(() => {
+    const element = previewRef.current;
+    if (!element) return;
+    const update = () => setPreviewBox({ width: element.clientWidth, height: element.clientHeight });
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  // The PC cannot see this browser's camera, so send it a small frame now and then. Only the
+  // PC app can check pages (the cloud fallback cannot).
+  useEffect(() => {
+    if (cameraSource !== 'device-camera' || deviceCameraError || !connected) return;
+    if (backend.backendMode !== 'desktop') return;
+    const canvas = document.createElement('canvas');
+    const timer = setInterval(() => {
+      const video = videoRef.current;
+      if (!video || !video.videoWidth || document.hidden) return;
+      const scale = Math.min(1, PROBE_MAX_WIDTH / video.videoWidth, PROBE_MAX_HEIGHT / video.videoHeight);
+      canvas.width = Math.max(1, Math.floor(video.videoWidth * scale));
+      canvas.height = Math.max(1, Math.floor(video.videoHeight * scale));
+      canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const encoded = canvas.toDataURL('image/jpeg', 0.6).split(',')[1];
+      if (encoded) probePage(encoded);
+    }, PROBE_INTERVAL_MS);
+    return () => clearInterval(timer);
+  }, [cameraSource, deviceCameraError, connected, backend.backendMode, probePage]);
+
+  // Hide the outline when results stop arriving, instead of leaving an old one on screen.
+  useEffect(() => {
+    if (!pageLive?.corners) return;
+    const arrived = pageLive.at;
+    const timer = setTimeout(() => setStaleOutlineAt(arrived), OUTLINE_STALE_MS);
+    return () => clearTimeout(timer);
+  }, [pageLive]);
+
+  const liveSource =
+    cameraSource === 'wearable' ? 'wearable' : cameraSource === 'paired-phone' ? 'phone' : 'device';
+  const outlineMedia =
+    cameraSource === 'device-camera'
+      ? { width: videoRef.current?.videoWidth ?? 0, height: videoRef.current?.videoHeight ?? 0 }
+      : { width: imageRef.current?.naturalWidth ?? 0, height: imageRef.current?.naturalHeight ?? 0 };
+  const pageCorners =
+    pageLive &&
+    pageLive.corners &&
+    pageLive.source === liveSource &&
+    pageLive.at !== staleOutlineAt &&
+    (cameraSource === 'device-camera' ? !deviceCameraError : Boolean(backend.streamFrame))
+      ? pageLive.corners
+      : null;
 
   const phoneReady = cameraSource !== 'paired-phone' || backend.phoneConnected;
   const hasPreview =
@@ -186,7 +249,10 @@ export function CameraPreviewView({
       aria-label="Camera preview"
       className="flex h-dvh max-h-dvh w-full flex-col justify-between gap-3 overflow-hidden border-4 border-transparent p-2.5 transition-colors duration-150 sm:p-4 lg:mx-auto lg:max-w-5xl lg:gap-4 lg:py-5"
     >
-      <div className="relative flex min-h-0 flex-1 w-full items-center justify-center overflow-hidden rounded-3xl border-2 border-[#2E3444] bg-[#11141B]">
+      <div
+        ref={previewRef}
+        className="relative flex min-h-0 flex-1 w-full items-center justify-center overflow-hidden rounded-3xl border-2 border-[#2E3444] bg-[#11141B]"
+      >
         {cameraSource === 'device-camera' && !deviceCameraError ? (
           <video
             ref={videoRef}
@@ -199,6 +265,7 @@ export function CameraPreviewView({
         ) : backend.streamFrame && streamSource ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
+            ref={imageRef}
             src={backend.streamFrame}
             alt="Live camera view"
             className="absolute inset-0 h-full w-full object-cover"
@@ -216,6 +283,16 @@ export function CameraPreviewView({
                   : 'Waiting for the other phone. Open its camera link from Settings.')}
             </p>
           </div>
+        )}
+
+        {pageCorners && (
+          <PageOutline
+            corners={pageCorners}
+            mediaWidth={outlineMedia.width}
+            mediaHeight={outlineMedia.height}
+            boxWidth={previewBox.width}
+            boxHeight={previewBox.height}
+          />
         )}
 
         {/* Top measured contrast scrim for overlay controls */}
@@ -237,15 +314,16 @@ export function CameraPreviewView({
               <span className="hidden sm:inline">Load Image</span>
             </button>
 
-            {/* UNIMPLEMENTED(image-reviewer): no backend check scores a camera frame yet, so the
-                Pass/Fail result and the green page outline are not shown. */}
-            <span
-              aria-label="Image Reviewer is unimplemented"
-              className="flex min-h-[48px] items-center gap-1.5 rounded-xl border-2 border-dashed border-[#475068] bg-[#090A0D]/85 px-3 text-xs font-bold text-[#94A3B8] backdrop-blur-sm whitespace-nowrap shrink-0"
-            >
-              <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-              <span className="hidden sm:inline">Image Reviewer</span>
-              <UnimplementedBadge />
+            {/* Page indicator: shown only while the PC sees a page with all four corners. It never
+                stops Snap, and nothing is shown when no page is found. */}
+            {pageCorners && (
+              <span className="flex min-h-[48px] items-center gap-1.5 rounded-xl border-2 border-[#22C55E] bg-[#052E16]/90 px-3 text-xs font-bold text-[#BBF7D0] backdrop-blur-sm whitespace-nowrap shrink-0">
+                <ScanLine className="h-5 w-5" aria-hidden="true" />
+                <span className="hidden sm:inline">Page detected</span>
+              </span>
+            )}
+            <span className="sr-only" role="status" aria-live="polite">
+              {pageCorners ? 'Page detected' : ''}
             </span>
 
             <input

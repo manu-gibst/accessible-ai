@@ -42,6 +42,19 @@ export interface WhatsAppState {
 }
 
 export type StreamSource = 'wearable' | 'phone';
+
+/**
+ * Latest live check of the camera preview for a paper page (accessible_ai/page_check.py).
+ * `corners` are the page's four corners as fractions of the frame the PC checked, clockwise
+ * from the corner nearest the top-left; null means no page with four visible corners.
+ * `source` says which preview it belongs to ('device' is this browser's own camera).
+ */
+export interface PageLive {
+  source: StreamSource | 'device';
+  corners: [number, number][] | null;
+  /** Browser time the result arrived, to hide an outline when results stop coming. */
+  at: number;
+}
 export type BackendMode = 'desktop' | 'cloud';
 
 export const MAX_WHATSAPP_NUMBERS = 5;
@@ -94,6 +107,7 @@ export function useBackend() {
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [fullImages, setFullImages] = useState<Record<string, string>>({});
   const [streamFrame, setStreamFrame] = useState<string | null>(null);
+  const [pageLive, setPageLive] = useState<PageLive | null>(null);
   const [phoneConnected, setPhoneConnected] = useState(false);
   const [lastError, setLastError] = useState('');
   const [knowledge, setKnowledge] = useState<KnowledgeStatus>({
@@ -188,6 +202,9 @@ export function useBackend() {
           case 'stream_frame':
             setStreamFrame(`data:image/jpeg;base64,${message.data}`);
             break;
+          case 'page_live':
+            setPageLive({ source: message.source, corners: message.corners, at: Date.now() });
+            break;
           case 'knowledge_status':
             setKnowledge({ loaded: true, documents: message.documents, excerpts: message.excerpts });
             setKnowledgeBusy(false);
@@ -221,6 +238,7 @@ export function useBackend() {
       socket.onclose = () => {
         setConnected(false);
         setStreamFrame(null);
+        setPageLive(null);
         if (waiterRef.current) {
           const waiter = waiterRef.current;
           waiterRef.current = null;
@@ -290,11 +308,14 @@ export function useBackend() {
     (enabled: boolean, source: StreamSource) => {
       streamRef.current = { enabled, source };
       setStreamFrame(null);
+      setPageLive(null);
       send({ type: 'stream_subscribe', enabled, source });
     },
     [send]
   );
 
+  /** Send one small JPEG (base64, at most 640 x 480) of this browser's camera for a page check. */
+  const probePage = useCallback((data: string) => send({ type: 'page_probe', data }), [send]);
   const requestPhoneCapture = useCallback(() => send({ type: 'capture_request', source: 'phone' }), [send]);
   const fetchFullImage = useCallback((id: string) => send({ type: 'gallery_get', id }), [send]);
   const removePhoto = useCallback((id: string) => send({ type: 'gallery_remove', id }), [send]);
@@ -443,6 +464,7 @@ export function useBackend() {
     photos,
     fullImages,
     streamFrame,
+    pageLive,
     phoneConnected,
     lastError,
     clearError: () => setLastError(''),
@@ -450,6 +472,7 @@ export function useBackend() {
     knowledgeBusy,
     whatsapp,
     subscribeStream,
+    probePage,
     requestPhoneCapture,
     fetchFullImage,
     removePhoto,
