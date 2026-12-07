@@ -58,6 +58,10 @@ Some parts of the design have no backend yet and appear disabled with an "Unimpl
 
 To change the interface, edit `web-ui/` and run `npm ci && npm run build` there. The built files are committed under `accessible_ai/web/`, so running the app needs no Node.
 
+### Page check on staged photos
+
+When a camera photo is staged, the app checks whether the A4 page is well enough in frame and shows **Photo OK** or **Retake photo** under the preview, with the detected page outline, corners and text area drawn on the photo (dashed corners are outside the frame: placed where the page edges seen in the photo meet, or from the A4 shape). The check is advisory: **Submit photo** always works. It uses OpenCV and runs on this PC. To compare it with your own labeled photos, put them in `.runtime/quality-bench/good/` and `bad/` and run `.\.venv\Scripts\python scripts\page_bench.py .runtime\quality-bench --overlay`.
+
 ## Options
 
 ```powershell

@@ -14,6 +14,7 @@ This Windows application turns a deliberate screen capture or phone upload into 
 - `accessible_ai/state.py`: generation and typing state machine.
 - `accessible_ai/desktop.py`, `typing_worker.py`, `clipboard.py`, `indicator.py`: Windows hooks, output pacing, paste, and progress dot.
 - `web-ui/`: the ClearLens AI phone interface (Next.js + Tailwind, static export). `lib/backend.ts` is the only code that talks to `/ws`; `lib/chats.ts` turns gallery photos into chats. Run `npm ci && npm run build` inside `web-ui/` to rebuild; it copies the export into `accessible_ai/web/` (`index.html`, `_next/`). Commit the rebuilt output so the Python app runs without Node. Never edit those generated files by hand.
+- `accessible_ai/page_check.py`, `page_detect.py`, `page_geometry.py`: page-framing check for staged photos (OpenCV). `server.py` sends its result as a `page_check` message after the preview; the phone page draws it as an overlay. Advisory only; never blocks submission. Benchmark with `scripts/page_bench.py` on labeled photos kept in git-ignored `.runtime/quality-bench/`.
 - `accessible_ai/web/classic.html`: the original single-file phone page, served at `/classic` as a fallback and covered by `tests/e2e_browser.py`. `phone-camera.html` is the second-phone camera page.
 - Design parts the backend cannot do yet are marked `UNIMPLEMENTED(<feature-id>)` in code and show an "Unimplemented" badge. Find them with `grep -rn "UNIMPLEMENTED" web-ui`.
 - `scripts/host_cloudflare.py`, `scripts/processes.py`, `deploy/`: optional public hosting and Worker proxy.
@@ -35,7 +36,7 @@ Firmware targets the Arduino IDE on Windows. Never commit Wi-Fi passwords or oth
 
 1. Make focused changes with tests near the relevant module. Preserve the state machine and keyboard-hook safety behavior.
 2. Start with `python -m unittest tests.test_pipeline -v` for model-flow changes, then run `python -m unittest discover -s tests -v`.
-3. Run `npx tsc --noEmit` in `web-ui/` for UI changes, and `python tests/e2e_browser.py` for phone-page or WebSocket changes (it tests `/classic`), and `node --test deploy/worker.test.mjs` for Worker changes. Browser E2E uses `--demo` and spends no model usage.
+3. Run `npx tsc --noEmit` in `web-ui/` for UI changes, and `python tests/e2e_browser.py` for phone-page or WebSocket changes (it tests `/classic`), and `node --test deploy/worker.test.mjs` for Worker changes. Browser E2E uses `--demo` and spends no model usage. Run `python tests/e2e_browser.py` also after page-check overlay changes.
 4. Requests to the normal app and `tests/e2e_hosted.py` make real model requests. Avoid them for routine tests; disclose when live-provider verification is needed.
 5. Do not start desktop-hook or native typing tests against the user's real applications. The native tests open disposable windows and can take focus.
 
