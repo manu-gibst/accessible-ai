@@ -105,13 +105,10 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.answers = CodexAnswer()
         self.answers.codex = Mock(ask=AsyncMock(return_value="codex"))
         self.answers.claude = Mock(ask=AsyncMock(return_value="claude"))
-        self.openai = Mock(available=True, ask=AsyncMock(return_value="openai"),
-                           key_variable="852_OPENAI_KEY", name="OpenAI")
         self.router = Mock(available=True, ask=AsyncMock(return_value="router"),
                            key_variable="OPENROUTER_API_KEY", name="OpenRouter")
         self.chat = Mock()
-        self.selector = ProviderSelector(self.answers, self.chat,
-                                         {"openai": self.openai, "openrouter": self.router})
+        self.selector = ProviderSelector(self.answers, self.chat, {"openrouter": self.router})
 
     async def test_auto_falls_back_but_a_pinned_provider_does_not(self):
         self.answers.codex.ask.side_effect = RuntimeError("codex down")
@@ -122,8 +119,6 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.answers.claude.ask.assert_awaited_once()
 
     async def test_each_choice_uses_only_its_provider(self):
-        self.selector.select("openai")
-        self.assertEqual(await self.selector.generate(b"i", "p"), "openai")
         self.selector.select("openrouter")
         self.assertEqual(await self.selector.generate(b"i", "p"), "router")
         self.selector.select("claude")
@@ -132,23 +127,22 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
 
     def test_chat_backend_follows_the_choice(self):
         self.assertIs(self.selector.chat_provider(), self.chat)
-        self.selector.select("openai")
-        self.assertIs(self.selector.chat_provider(), self.openai)
         self.selector.select("openrouter")
         self.assertIs(self.selector.chat_provider(), self.router)
         self.selector.select("codex")
         self.assertIsNone(self.selector.chat_provider())
 
     def test_unavailable_providers_cannot_be_selected(self):
-        self.openai.available = False
-        status = self.selector.status()
-        openai = next(item for item in status["providers"] if item["id"] == "openai")
-        self.assertFalse(openai["available"])
-        with self.assertRaisesRegex(ValueError, "852_OPENAI_KEY"):
-            self.selector.select("openai")
         self.router.available = False
+        status = self.selector.status()
+        self.assertEqual([item["id"] for item in status["providers"]],
+                         ["auto", "codex", "claude", "openrouter"])
+        router = next(item for item in status["providers"] if item["id"] == "openrouter")
+        self.assertFalse(router["available"])
         with self.assertRaisesRegex(ValueError, "OPENROUTER_API_KEY"):
             self.selector.select("openrouter")
+        with self.assertRaisesRegex(ValueError, "Unknown"):
+            self.selector.select("openai")
         with self.assertRaisesRegex(ValueError, "Unknown"):
             self.selector.select("bogus")
         self.assertEqual(self.selector.selected, "auto")
@@ -157,27 +151,26 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
 class ServerMessageTests(unittest.IsolatedAsyncioTestCase):
     async def test_viewer_switches_provider_and_all_viewers_hear_it(self):
         answers = CodexAnswer(demo=True)
-        selector = ProviderSelector(answers, None, {"openai": OpenAIAnswer(demo=True),
-                                                  "openrouter": OpenAIAnswer.openrouter(demo=True)})
+        selector = ProviderSelector(answers, None, {"openrouter": OpenAIAnswer.openrouter(demo=True)})
         app = Application(ResponseState(), selector, selector=selector)
         server = await serve(app.connection, "127.0.0.1", 0, process_request=app.http_request)
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/ws?preview=1"
         try:
             async with connect(url) as one, connect(url) as two:
-                await one.send(json.dumps({"type": "provider_set", "provider": "openai"}))
+                await one.send(json.dumps({"type": "provider_set", "provider": "openrouter"}))
                 for viewer in (one, two):
                     while True:
                         message = json.loads(await asyncio.wait_for(viewer.recv(), 3))
                         if message.get("type") == "provider_config":
                             break
-                    self.assertEqual(message["selected"], "openai")
+                    self.assertEqual(message["selected"], "openrouter")
                 await one.send(json.dumps({"type": "provider_set", "provider": "claude"}))
                 while True:
                     message = json.loads(await asyncio.wait_for(one.recv(), 3))
                     if message.get("type") == "error":
                         break
                 self.assertIn("Claude Code", message["message"])
-                self.assertEqual(selector.selected, "openai")
+                self.assertEqual(selector.selected, "openrouter")
         finally:
             server.close()
             await server.wait_closed()

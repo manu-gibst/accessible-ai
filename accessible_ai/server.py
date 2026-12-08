@@ -366,7 +366,7 @@ class Application:
                             raise ValueError("Instructions must be text under 8,000 characters.")
                         chat = self.active_chat()
                         if len(photo_ids) > 1 and chat is None:
-                            raise ValueError("Several photos in one chat need Claude Code or the OpenAI API.")
+                            raise ValueError("Several photos in one chat need Claude Code or OpenRouter.")
                         if len(photo_ids) > MAX_CHAT_PHOTOS or len(set(photo_ids)) != len(photo_ids):
                             raise ValueError(f"Choose 1 to {MAX_CHAT_PHOTOS} different photos.")
                         photo_id = photo_ids[0]

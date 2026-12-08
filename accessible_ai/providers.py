@@ -1,11 +1,10 @@
 """Which AI answers the next request: automatic Codex/Claude fallback, or one pinned provider."""
 
-CHOICES = ("auto", "codex", "claude", "openai", "openrouter")
+CHOICES = ("auto", "codex", "claude", "openrouter")
 LABELS = {
     "auto": "Automatic (Codex, then Claude Code)",
     "codex": "Codex",
     "claude": "Claude Code",
-    "openai": "OpenAI API",
     "openrouter": "GPT 6.1 Sol (OpenRouter)",
 }
 
@@ -13,8 +12,8 @@ LABELS = {
 class ProviderSelector:
     """Routes requests to the selected provider. A pinned provider never falls back.
 
-    `answers` is a CodexAnswer, `claude_chat` a ClaudeChat or None, and `apis` maps "openai" and
-    "openrouter" to OpenAIAnswer objects. `availability` maps a provider id to a reason it
+    `answers` is a CodexAnswer, `claude_chat` a ClaudeChat or None, and `apis` maps "openrouter"
+    to an OpenAIAnswer (the OpenRouter client). `availability` maps a provider id to a reason it
     cannot be used, or "" when it can.
     """
 

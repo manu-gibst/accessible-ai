@@ -270,8 +270,7 @@ export function SettingsView({
           <p className="mt-1 text-sm text-[#CBD5E1] sm:text-base">
             Choose which AI answers your next photo. A specific provider is used on its own: if it
             fails you see the error and no other provider steps in. Automatic tries Codex, then
-            Claude Code. The OpenAI API sends your photos to OpenAI, and OpenRouter sends them to
-            OpenRouter and on to OpenAI.
+            Claude Code. OpenRouter sends your photos to OpenRouter and on to the model&apos;s maker.
           </p>
         </div>
         <div role="radiogroup" aria-label="AI provider" className="flex flex-col gap-2.5">
