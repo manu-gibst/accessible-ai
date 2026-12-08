@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
-from accessible_ai.openai_api import OpenAIAnswer, KEY_VARIABLE
+from accessible_ai.openai_api import KEY_VARIABLE, OPENROUTER_KEY_VARIABLE, OpenAIAnswer
 from accessible_ai.providers import ProviderSelector
 from accessible_ai.pipeline import CodexAnswer
 from accessible_ai.server import Application
@@ -71,6 +71,29 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, KEY_VARIABLE):
                 await OpenAIAnswer().ask(b"image", "Solve")
 
+    async def test_openrouter_uses_its_own_url_key_model_and_name(self):
+        with patch.dict(os.environ, {OPENROUTER_KEY_VARIABLE: "or-secret", KEY_VARIABLE: ""}):
+            api = OpenAIAnswer.openrouter()
+            self.assertTrue(api.available)
+            with patch("urllib.request.urlopen", return_value=reply("Hi")) as opened:
+                self.assertEqual(await api.ask(b"png-bytes", "Solve"), "Hi")
+            request = opened.call_args.args[0]
+            self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
+            self.assertEqual(request.get_header("Authorization"), "Bearer or-secret")
+            self.assertEqual(json.loads(request.data)["model"], "openai/gpt-6.1-sol")
+            self.assertEqual(json.loads(request.data)["max_tokens"], 8192)
+            error = urllib.error.HTTPError("u", 402, "no", {}, io.BytesIO(b"{}"))
+            with patch("urllib.request.urlopen", side_effect=error):
+                with self.assertRaisesRegex(RuntimeError, "OpenRouter request failed .HTTP 402"):
+                    await api.ask(b"image", "Solve")
+        with patch.dict(os.environ, {OPENROUTER_KEY_VARIABLE: ""}):
+            self.assertFalse(OpenAIAnswer.openrouter().available)
+
+    async def test_openai_sends_no_token_cap(self):
+        with patch("urllib.request.urlopen", return_value=reply("Hi")) as opened:
+            await OpenAIAnswer().ask(b"image", "Solve")
+        self.assertNotIn("max_tokens", json.loads(opened.call_args.args[0].data))
+
     async def test_demo_makes_no_request(self):
         with patch("urllib.request.urlopen") as opened:
             self.assertIn("demo", await OpenAIAnswer(demo=True).ask(b"image", "Solve"))
@@ -82,9 +105,13 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.answers = CodexAnswer()
         self.answers.codex = Mock(ask=AsyncMock(return_value="codex"))
         self.answers.claude = Mock(ask=AsyncMock(return_value="claude"))
-        self.openai = Mock(available=True, ask=AsyncMock(return_value="openai"))
+        self.openai = Mock(available=True, ask=AsyncMock(return_value="openai"),
+                           key_variable="852_OPENAI_KEY", name="OpenAI")
+        self.router = Mock(available=True, ask=AsyncMock(return_value="router"),
+                           key_variable="OPENROUTER_API_KEY", name="OpenRouter")
         self.chat = Mock()
-        self.selector = ProviderSelector(self.answers, self.chat, self.openai)
+        self.selector = ProviderSelector(self.answers, self.chat,
+                                         {"openai": self.openai, "openrouter": self.router})
 
     async def test_auto_falls_back_but_a_pinned_provider_does_not(self):
         self.answers.codex.ask.side_effect = RuntimeError("codex down")
@@ -97,6 +124,8 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
     async def test_each_choice_uses_only_its_provider(self):
         self.selector.select("openai")
         self.assertEqual(await self.selector.generate(b"i", "p"), "openai")
+        self.selector.select("openrouter")
+        self.assertEqual(await self.selector.generate(b"i", "p"), "router")
         self.selector.select("claude")
         self.assertEqual(await self.selector.generate(b"i", "p"), "claude")
         self.answers.codex.ask.assert_not_awaited()
@@ -105,6 +134,8 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.selector.chat_provider(), self.chat)
         self.selector.select("openai")
         self.assertIs(self.selector.chat_provider(), self.openai)
+        self.selector.select("openrouter")
+        self.assertIs(self.selector.chat_provider(), self.router)
         self.selector.select("codex")
         self.assertIsNone(self.selector.chat_provider())
 
@@ -115,6 +146,9 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(openai["available"])
         with self.assertRaisesRegex(ValueError, "852_OPENAI_KEY"):
             self.selector.select("openai")
+        self.router.available = False
+        with self.assertRaisesRegex(ValueError, "OPENROUTER_API_KEY"):
+            self.selector.select("openrouter")
         with self.assertRaisesRegex(ValueError, "Unknown"):
             self.selector.select("bogus")
         self.assertEqual(self.selector.selected, "auto")
@@ -123,7 +157,8 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
 class ServerMessageTests(unittest.IsolatedAsyncioTestCase):
     async def test_viewer_switches_provider_and_all_viewers_hear_it(self):
         answers = CodexAnswer(demo=True)
-        selector = ProviderSelector(answers, None, OpenAIAnswer(demo=True))
+        selector = ProviderSelector(answers, None, {"openai": OpenAIAnswer(demo=True),
+                                                  "openrouter": OpenAIAnswer.openrouter(demo=True)})
         app = Application(ResponseState(), selector, selector=selector)
         server = await serve(app.connection, "127.0.0.1", 0, process_request=app.http_request)
         url = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}/ws?preview=1"
