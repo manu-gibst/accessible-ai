@@ -80,7 +80,7 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
             request = opened.call_args.args[0]
             self.assertEqual(request.full_url, "https://openrouter.ai/api/v1/chat/completions")
             self.assertEqual(request.get_header("Authorization"), "Bearer or-secret")
-            self.assertEqual(json.loads(request.data)["model"], "openai/gpt-6.1-sol")
+            self.assertEqual(json.loads(request.data)["model"], "qwen/qwen4-max")
             self.assertEqual(json.loads(request.data)["max_tokens"], 8192)
             error = urllib.error.HTTPError("u", 402, "no", {}, io.BytesIO(b"{}"))
             with patch("urllib.request.urlopen", side_effect=error):
@@ -107,6 +107,7 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.answers.claude = Mock(ask=AsyncMock(return_value="claude"))
         self.router = Mock(available=True, ask=AsyncMock(return_value="router"),
                            key_variable="OPENROUTER_API_KEY", name="OpenRouter")
+        self.router.name = "OpenRouter"  # Mock(name=...) would only name the mock itself.
         self.chat = Mock()
         self.selector = ProviderSelector(self.answers, self.chat, {"openrouter": self.router})
 
@@ -131,6 +132,12 @@ class SelectorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.selector.chat_provider(), self.router)
         self.selector.select("codex")
         self.assertIsNone(self.selector.chat_provider())
+
+    def test_api_provider_is_labelled_with_its_model(self):
+        self.router.model = "qwen/qwen4-max"
+        labels = {item["id"]: item["label"] for item in self.selector.status()["providers"]}
+        self.assertEqual(labels["openrouter"], "OpenRouter (qwen/qwen4-max)")
+        self.assertEqual(labels["claude"], "Claude Code")
 
     def test_unavailable_providers_cannot_be_selected(self):
         self.router.available = False

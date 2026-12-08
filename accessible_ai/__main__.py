@@ -135,7 +135,7 @@ def main():
     parser.add_argument("--public-url", help="Public HTTPS address of a reverse proxy or Cloudflare Tunnel")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Codex model")
     parser.add_argument("--openrouter-model",
-                        help="OpenRouter model (default: OPENROUTER_MODEL or openai/gpt-6.1-sol)")
+                        help="OpenRouter model (default: OPENROUTER_MODEL or qwen/qwen4-max)")
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--dwell", type=float, default=0.45, help="Seconds to dwell in a corner")
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)

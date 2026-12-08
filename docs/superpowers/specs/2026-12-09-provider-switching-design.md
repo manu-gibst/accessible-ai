@@ -3,7 +3,8 @@
 ## Goal
 Let the user pick, live from the ClearLens settings page, which AI answers the next request:
 `auto` (default), `codex`, `claude` (Claude Code) or `openrouter` (any OpenRouter model that accepts
-images, `openai/gpt-6.1-sol` by default). A direct OpenAI API provider was built first and then removed:
+images, `qwen/qwen4-max` by default; `openai/gpt-6.1-sol` was refused with HTTP 403 for the owner's account).
+The picker labels the choice with the configured model. A direct OpenAI API provider was built first and then removed:
 OpenAI's API is reached only through OpenRouter.
 
 ## Behavior

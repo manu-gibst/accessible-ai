@@ -5,7 +5,6 @@ LABELS = {
     "auto": "Automatic (Codex, then Claude Code)",
     "codex": "Codex",
     "claude": "Claude Code",
-    "openrouter": "GPT 6.1 Sol (OpenRouter)",
 }
 
 
@@ -33,7 +32,10 @@ class ProviderSelector:
 
     def status(self):
         reasons = self.unavailable()
-        providers = [{"id": name, "label": LABELS[name], "available": name not in reasons,
+        def label(name):  # An API provider is labelled with the model it is set to use.
+            return f"{self.apis[name].name} ({self.apis[name].model})" if name in self.apis else LABELS[name]
+
+        providers = [{"id": name, "label": label(name), "available": name not in reasons,
                       "reason": reasons.get(name, "")} for name in CHOICES]
         return {"type": "provider_config", "selected": self.selected, "providers": providers}
 
