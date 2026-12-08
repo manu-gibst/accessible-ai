@@ -9,7 +9,7 @@ import ssl
 from urllib.parse import urlsplit
 
 from .claude import ClaudeChat, find_claude
-from .openai_api import OPENAI_MODEL, OpenAIAnswer
+from .openai_api import OpenAIAnswer
 from .pipeline import CodexAnswer, DEFAULT_MODEL, DEFAULT_PROMPT, find_codex
 from .providers import ProviderSelector
 from .knowledge import KnowledgeBase
@@ -73,8 +73,6 @@ async def run(options):
         return ""
 
     apis = {
-        "openai": OpenAIAnswer(options.openai_model or os.environ.get("OPENAI_MODEL"),
-                               options.timeout, demo=options.demo),
         "openrouter": OpenAIAnswer.openrouter(
             options.openrouter_model or os.environ.get("OPENROUTER_MODEL"),
             options.timeout, demo=options.demo),
@@ -136,9 +134,8 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--public-url", help="Public HTTPS address of a reverse proxy or Cloudflare Tunnel")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Codex model")
-    parser.add_argument("--openai-model", help="OpenAI API model (default: OPENAI_MODEL or the Codex model)")
     parser.add_argument("--openrouter-model",
-                        help="OpenRouter model (default: OPENROUTER_MODEL or openai/gpt-6.1-sol)")
+                        help="OpenRouter model (default: OPENROUTER_MODEL or qwen/qwen4-max)")
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--dwell", type=float, default=0.45, help="Seconds to dwell in a corner")
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)

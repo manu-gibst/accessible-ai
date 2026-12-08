@@ -12,7 +12,8 @@ OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_MODEL = "gpt-6.1-sol"
 KEY_VARIABLE = "852_OPENAI_KEY"
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_MODEL = "openai/gpt-6.1-sol"
+# openai/gpt-6.1-sol returned HTTP 403 (provider terms) for the owner's OpenRouter account.
+OPENROUTER_MODEL = "qwen/qwen4-max"
 OPENROUTER_KEY_VARIABLE = "OPENROUTER_API_KEY"
 # Without a cap, OpenRouter holds back credit for the model's whole output limit (65,536 tokens).
 OPENROUTER_MAX_TOKENS = 8192

@@ -1,20 +1,18 @@
 """Which AI answers the next request: automatic Codex/Claude fallback, or one pinned provider."""
 
-CHOICES = ("auto", "codex", "claude", "openai", "openrouter")
+CHOICES = ("auto", "codex", "claude", "openrouter")
 LABELS = {
     "auto": "Automatic (Codex, then Claude Code)",
     "codex": "Codex",
     "claude": "Claude Code",
-    "openai": "OpenAI API",
-    "openrouter": "GPT 6.1 Sol (OpenRouter)",
 }
 
 
 class ProviderSelector:
     """Routes requests to the selected provider. A pinned provider never falls back.
 
-    `answers` is a CodexAnswer, `claude_chat` a ClaudeChat or None, and `apis` maps "openai" and
-    "openrouter" to OpenAIAnswer objects. `availability` maps a provider id to a reason it
+    `answers` is a CodexAnswer, `claude_chat` a ClaudeChat or None, and `apis` maps "openrouter"
+    to an OpenAIAnswer (the OpenRouter client). `availability` maps a provider id to a reason it
     cannot be used, or "" when it can.
     """
 
@@ -34,7 +32,10 @@ class ProviderSelector:
 
     def status(self):
         reasons = self.unavailable()
-        providers = [{"id": name, "label": LABELS[name], "available": name not in reasons,
+        def label(name):  # An API provider is labelled with the model it is set to use.
+            return f"{self.apis[name].name} ({self.apis[name].model})" if name in self.apis else LABELS[name]
+
+        providers = [{"id": name, "label": label(name), "available": name not in reasons,
                       "reason": reasons.get(name, "")} for name in CHOICES]
         return {"type": "provider_config", "selected": self.selected, "providers": providers}
 
