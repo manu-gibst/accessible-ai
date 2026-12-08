@@ -7,9 +7,9 @@ if not exist "%CODEX_HOME%" mkdir "%CODEX_HOME%"
 
 echo Logging in to Codex. The login is saved in:
 echo   %CODEX_HOME%
-echo Sign in with the account this project should use when the browser opens.
+echo Sign in with the account this project should use with the code shown below.
 echo.
-codex login
+codex login --device-auth
 if errorlevel 1 exit /b %errorlevel%
 
 echo.
