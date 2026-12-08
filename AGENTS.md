@@ -9,6 +9,7 @@ This Windows application turns a deliberate screen capture or phone upload into 
 - `accessible_ai/__main__.py`: CLI options, startup, desktop integration, and provider selection.
 - `accessible_ai/pipeline.py`: model ID, Codex CLI subprocess, answer generation, and the Codex→Claude fallback.
 - `accessible_ai/knowledge.py`: uploaded document extraction and local retrieval.
+- `accessible_ai/providers.py`, `openai_api.py`: live provider choice (`auto`/`codex`/`claude`/`openai`, in memory, set by the `provider_set` WebSocket message) and the OpenAI API adapter (key in the `852_OPENAI_KEY` env var; never log it or image bytes). A pinned provider never falls back.
 - `accessible_ai/claude.py`: Claude Code CLI adapter used as the fallback provider (read-only `Read` tool, temp directory).
 - `accessible_ai/server.py`: image normalization, WebSocket/HTTP service, and generation job.
 - `accessible_ai/state.py`: generation and typing state machine.
