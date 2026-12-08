@@ -46,7 +46,7 @@ export function SettingsView({
   const docInputRef = useRef<HTMLInputElement>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
-  const { whatsapp, knowledge, backendMode } = backend;
+  const { whatsapp, knowledge, backendMode, provider } = backend;
   const inCloud = backendMode === 'cloud';
   const kbDisabled = !backend.connected || !knowledge.loaded || backend.knowledgeBusy || inCloud;
 
@@ -258,6 +258,50 @@ export function SettingsView({
               </p>
             )}
           </div>
+        )}
+      </div>
+
+      {/* AI provider */}
+      <div className="flex flex-col gap-4 rounded-2xl border-2 border-[#2E3444] bg-[#14171F] p-5">
+        <div>
+          <h2 className="font-[family-name:var(--font-display)] text-lg font-bold text-[#F8FAFC]">
+            AI Provider
+          </h2>
+          <p className="mt-1 text-sm text-[#CBD5E1] sm:text-base">
+            Choose which AI answers your next photo. A specific provider is used on its own: if it
+            fails you see the error and no other provider steps in. Automatic tries Codex, then
+            Claude Code. The OpenAI API sends your photos to OpenAI.
+          </p>
+        </div>
+        <div role="radiogroup" aria-label="AI provider" className="flex flex-col gap-2.5">
+          {provider.providers.map((option) => {
+            const selected = provider.selected === option.id;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                disabled={!provider.connected || !option.available}
+                onClick={() => backend.selectProvider(option.id)}
+                className={`flex min-h-[56px] flex-col items-start justify-center rounded-xl border-2 px-4 py-2 text-left transition-colors disabled:opacity-40 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FACC15] ${
+                  selected
+                    ? 'border-[#FACC15] bg-[#1F1B0B] text-[#F8FAFC]'
+                    : 'border-[#2E3444] bg-[#0F1218] text-[#CBD5E1] hover:border-[#4A5368]'
+                }`}
+              >
+                <span className="text-base font-bold">{option.label}</span>
+                {!option.available && option.reason && (
+                  <span className="text-sm text-[#94A3B8]">{option.reason}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+        {provider.message && (
+          <p role="status" className="text-sm text-[#FCA5A5]">
+            {provider.message}
+          </p>
         )}
       </div>
 

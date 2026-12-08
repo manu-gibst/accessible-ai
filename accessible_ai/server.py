@@ -72,9 +72,10 @@ class StagedPhoto:
 class Application:
     def __init__(self, state, provider, capture=None, prompt=DEFAULT_PROMPT, token="",
                  knowledge=None, manual_camera_submit=False, photos=None, whatsapp=None,
-                 share_origin=None, page_checker=None, live_checker=None, chat_provider=None):
+                 share_origin=None, page_checker=None, live_checker=None, chat_provider=None, selector=None):
         self.state, self.provider = state, provider
         self.chat_provider = chat_provider  # ClaudeChat: gallery chats become Claude Code sessions
+        self.selector = selector  # ProviderSelector: the live AI provider choice, or None
         self.capture, self.prompt, self.token = capture, prompt, token
         self.clients = set()
         self.preview_clients = set()
@@ -97,6 +98,10 @@ class Application:
         self.page_check_tasks = set()
         self.live_checker = live_checker  # JPEG bytes -> 4 corner fractions or None (live outline)
         self.live_busy = set()  # live-check keys with a check running; extra frames are dropped
+
+    def active_chat(self):
+        """The chat backend for the current provider choice (None: photos answer one at a time)."""
+        return self.selector.chat_provider() if self.selector is not None else self.chat_provider
 
     def submit(self, data=None, prompt=None, normalized=False):
         if not self.state.begin():
@@ -153,11 +158,12 @@ class Application:
             LOGGER.warning("Image request failed: %s", error)
             self.state.fail(str(error))
 
-    async def generate_gallery(self, photo_id, image, prompt, images=None, session_id=None):
+    async def generate_gallery(self, photo_id, image, prompt, images=None, session_id=None, chat=None):
         answer_fn = None
-        if self.chat_provider is not None:
+        chat = chat or self.active_chat()
+        if chat is not None:
             images = images or [image]
-            answer_fn = lambda text, knowledge: self.answer_chat(photo_id, session_id, images, text, knowledge)
+            answer_fn = lambda text, knowledge: self.answer_chat(photo_id, session_id, images, text, knowledge, chat)
         await self.generate(image, prompt or self.prompt, self.knowledge.snapshot,
                             notify_whatsapp=False, answer_fn=answer_fn)
         result = self.state.snapshot()
@@ -175,13 +181,14 @@ class Application:
             return
         await self.broadcast_gallery()
 
-    async def answer_chat(self, chat_id, session_id, images, prompt, knowledge):
-        """First turn of a Claude Code session chat, with knowledge excerpts if any."""
+    async def answer_chat(self, chat_id, session_id, images, prompt, knowledge, chat=None):
+        """First turn of a chat on the selected provider, with knowledge excerpts if any."""
+        chat = chat or self.active_chat()
         instruction = CHAT_INSTRUCTION + (f"\n\nAdditional instructions:\n{prompt}" if prompt else "")
         if knowledge.documents:
             query = prompt
             if knowledge.total_chars > 12_000:
-                query = await self.chat_provider.ask(images[0], KNOWLEDGE_QUERY_PROMPT) + "\n" + prompt
+                query = await chat.ask(images[0], KNOWLEDGE_QUERY_PROMPT) + "\n" + prompt
             excerpts = knowledge.relevant_context(query)
             if excerpts:
                 instruction += (
@@ -191,7 +198,7 @@ class Application:
                     f"missing rather than inventing a source.\n\n{excerpts}")
             else:
                 instruction += "\n\nNo relevant excerpts were found in the uploaded knowledge base."
-        return await self.chat_provider.answer(chat_id, session_id, images, instruction)
+        return await chat.answer(chat_id, session_id, images, instruction)
 
     async def broadcast_gallery(self):
         if self.photos is not None:
@@ -357,8 +364,9 @@ class Application:
                         prompt = message.get("prompt", "")
                         if not isinstance(prompt, str) or len(prompt) > 8000:
                             raise ValueError("Instructions must be text under 8,000 characters.")
-                        if len(photo_ids) > 1 and self.chat_provider is None:
-                            raise ValueError("Several photos in one chat need Claude Code chats.")
+                        chat = self.active_chat()
+                        if len(photo_ids) > 1 and chat is None:
+                            raise ValueError("Several photos in one chat need Claude Code or the OpenAI API.")
                         if len(photo_ids) > MAX_CHAT_PHOTOS or len(set(photo_ids)) != len(photo_ids):
                             raise ValueError(f"Choose 1 to {MAX_CHAT_PHOTOS} different photos.")
                         photo_id = photo_ids[0]
@@ -369,13 +377,13 @@ class Application:
                                   for item_id in photo_ids]
                         if not self.state.begin():
                             raise ValueError("Wait for the current AI request to finish.")
-                        session_id = self.chat_provider.start_session() if self.chat_provider else None
+                        session_id = chat.start_session() if chat else None
                         if len(photo_ids) > 1:
                             self.photos.processing_group(photo_ids, session_id)
                         else:
                             self.photos.processing(photo_id)
                         self.job = asyncio.create_task(self.generate_gallery(
-                            photo_id, images[0], prompt, images, session_id))
+                            photo_id, images[0], prompt, images, session_id, chat))
                         await self.broadcast_gallery()
                         continue
                     if kind == "capture_photo":
@@ -391,6 +399,15 @@ class Application:
                             "type": "gallery_captured", "id": item["id"],
                         }))
                         await self.broadcast_gallery()
+                        continue
+                    if kind in {"provider_config", "provider_set"}:
+                        if not is_viewer or self.selector is None:
+                            raise ValueError("Provider switching is unavailable.")
+                        if kind == "provider_set":
+                            status = self.selector.select(message.get("provider"))
+                            await self.broadcast_preview_message(status)
+                        else:
+                            await websocket.send(json.dumps(self.selector.status()))
                         continue
                     if kind == "knowledge_status":
                         await websocket.send(json.dumps(self.knowledge.status()))

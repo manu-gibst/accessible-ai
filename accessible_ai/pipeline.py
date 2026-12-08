@@ -92,7 +92,9 @@ class CodexAnswer:
             except Exception as claude_error:
                 raise RuntimeError(f"{codex_error} Claude fallback failed: {claude_error}") from claude_error
 
-    async def generate(self, image, prompt, knowledge=None):
+    async def generate(self, image, prompt, knowledge=None, ask=None):
+        """`ask(image, instruction)` replaces the Codex-then-Claude chain, for a pinned provider."""
+        ask = ask or self._ask
         if self.demo:
             return "This is a demo response. Each keypress types the next character."
         instruction = (
@@ -107,7 +109,7 @@ class CodexAnswer:
         if knowledge and knowledge.documents:
             query = prompt
             if knowledge.total_chars > 12_000:
-                query = await self._ask(image, KNOWLEDGE_QUERY_PROMPT)
+                query = await ask(image, KNOWLEDGE_QUERY_PROMPT)
                 query += "\n" + prompt
             excerpts = knowledge.relevant_context(query)
             if excerpts:
@@ -120,4 +122,4 @@ class CodexAnswer:
                 )
             else:
                 instruction += "\n\nNo relevant excerpts were found in the uploaded knowledge base."
-        return await self._ask(image, instruction)
+        return await ask(image, instruction)

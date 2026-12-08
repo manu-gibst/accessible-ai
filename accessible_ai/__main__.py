@@ -9,7 +9,9 @@ import ssl
 from urllib.parse import urlsplit
 
 from .claude import ClaudeChat, find_claude
+from .openai_api import OPENAI_MODEL, OpenAIAnswer
 from .pipeline import CodexAnswer, DEFAULT_MODEL, DEFAULT_PROMPT, find_codex
+from .providers import ProviderSelector
 from .knowledge import KnowledgeBase
 from .page_check import AVAILABLE as PAGE_CHECK_AVAILABLE, check_page_png, live_outline
 from .photos import PhotoStore
@@ -63,7 +65,20 @@ async def run(options):
         chat_provider = None  # Without Claude Code, photos are answered one at a time by Codex.
     knowledge = KnowledgeBase(options.knowledge_file or
                               Path(__file__).resolve().parents[1] / ".runtime" / "knowledge.json")
-    app = Application(state, provider, prompt=options.prompt, token=options.token,
+    def missing(finder):
+        try:
+            finder()
+        except RuntimeError as error:
+            return str(error)
+        return ""
+
+    openai = OpenAIAnswer(options.openai_model or os.environ.get("OPENAI_MODEL"), options.timeout,
+                          demo=options.demo)
+    selector = ProviderSelector(
+        provider, chat_provider, openai,
+        availability=lambda: {} if options.demo else
+        {name: reason for name, reason in (("codex", missing(find_codex)),) if reason})
+    app = Application(state, selector, prompt=options.prompt, token=options.token,
                       knowledge=knowledge,
                       manual_camera_submit=options.manual_camera_submit,
                       whatsapp=None if options.demo else WhatsAppDelivery(),
@@ -71,7 +86,7 @@ async def run(options):
                       page_checker=check_page_png if PAGE_CHECK_AVAILABLE else None,
                       live_checker=live_outline if PAGE_CHECK_AVAILABLE else None,
                       photos=PhotoStore(photo_directory),
-                      chat_provider=chat_provider)
+                      chat_provider=chat_provider, selector=selector)
     desktop = None
     context = None
     if options.cert:
@@ -116,6 +131,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--public-url", help="Public HTTPS address of a reverse proxy or Cloudflare Tunnel")
     parser.add_argument("--model", default=DEFAULT_MODEL, help="Codex model")
+    parser.add_argument("--openai-model", help="OpenAI API model (default: OPENAI_MODEL or the Codex model)")
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--dwell", type=float, default=0.45, help="Seconds to dwell in a corner")
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)

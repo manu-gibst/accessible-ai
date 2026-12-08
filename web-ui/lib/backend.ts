@@ -98,6 +98,20 @@ export function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+export interface ProviderOption {
+  id: string;
+  label: string;
+  available: boolean;
+  reason: string;
+}
+
+export interface ProviderState {
+  connected: boolean;
+  selected: string;
+  providers: ProviderOption[];
+  message: string;
+}
+
 interface Waiter {
   expectedType: string;
   resolve: () => void;
@@ -126,7 +140,15 @@ export function useBackend() {
     message: 'Checking WhatsApp settings...',
   });
 
+  const [provider, setProvider] = useState<ProviderState>({
+    connected: false,
+    selected: 'auto',
+    providers: [],
+    message: 'Checking AI providers...',
+  });
+
   const socketRef = useRef<WebSocket | null>(null);
+  const providerSocketRef = useRef<WebSocket | null>(null);
   const whatsappSocketRef = useRef<WebSocket | null>(null);
   const waiterRef = useRef<Waiter | null>(null);
   const photosRef = useRef<GalleryPhoto[]>([]);
@@ -258,6 +280,44 @@ export function useBackend() {
       socketRef.current?.close();
     };
   }, [setBackendMode]);
+
+  // The provider choice lives on the PC only, so it also uses the desktop-backend socket.
+  useEffect(() => {
+    let closed = false;
+    let reconnect: ReturnType<typeof setTimeout> | undefined;
+    const connect = () => {
+      const socket = new WebSocket(socketUrl({ preview: true, backend: 'desktop' }));
+      providerSocketRef.current = socket;
+      socket.onopen = () => socket.send(JSON.stringify({ type: 'provider_config' }));
+      socket.onmessage = (event) => {
+        const message = JSON.parse(event.data);
+        if (message.type === 'provider_config') {
+          setProvider({
+            connected: true,
+            selected: message.selected,
+            providers: message.providers,
+            message: '',
+          });
+        } else if (message.type === 'error') {
+          setProvider((prev) => ({ ...prev, message: message.message }));
+        }
+      };
+      socket.onclose = () => {
+        setProvider((prev) => ({
+          ...prev,
+          connected: false,
+          message: 'PC connection unavailable for AI provider settings.',
+        }));
+        if (!closed) reconnect = setTimeout(connect, 3000);
+      };
+    };
+    connect();
+    return () => {
+      closed = true;
+      clearTimeout(reconnect);
+      providerSocketRef.current?.close();
+    };
+  }, []);
 
   // WhatsApp lives on the PC only, so it always uses its own desktop-backend socket.
   useEffect(() => {
@@ -444,6 +504,13 @@ export function useBackend() {
     }
   }, [requestKnowledge]);
 
+  const selectProvider = useCallback((id: string): boolean => {
+    const socket = providerSocketRef.current;
+    if (socket?.readyState !== WebSocket.OPEN) return false;
+    socket.send(JSON.stringify({ type: 'provider_set', provider: id }));
+    return true;
+  }, []);
+
   const saveWhatsAppNumbers = useCallback((numbers: string[]): boolean => {
     const socket = whatsappSocketRef.current;
     if (socket?.readyState !== WebSocket.OPEN) return false;
@@ -471,6 +538,8 @@ export function useBackend() {
     knowledge,
     knowledgeBusy,
     whatsapp,
+    provider,
+    selectProvider,
     subscribeStream,
     probePage,
     requestPhoneCapture,

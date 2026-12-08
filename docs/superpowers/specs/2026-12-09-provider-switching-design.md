@@ -9,12 +9,12 @@ Let the user pick, live from the ClearLens settings page, which AI answers the n
 - A pinned provider is the only one used. Its failure is shown as an error; there is no fallback.
 - The choice lives in memory and resets to `auto` on restart.
 - Unavailable providers are listed with a reason and cannot be selected: Codex or Claude Code not on PATH,
-  `OPENAI_API_KEY` not set.
+  `852_OPENAI_KEY` not set.
 - Choosing `openai` sends the photo to OpenAI's API. The picker and README say so.
 
 ## Components
 - `accessible_ai/openai_api.py`: `OpenAIAnswer`. Calls `/v1/chat/completions` with base64 data-URI images.
-  Key from `OPENAI_API_KEY`; model from `--openai-model` / `OPENAI_MODEL` (default: the Codex model name).
+  Key from `852_OPENAI_KEY`; model from `--openai-model` / `OPENAI_MODEL` (default: the Codex model name).
   Same chat interface as `ClaudeChat` (`ask`, `answer`, `start_session`, `remove`); a chat is one stateless
   request holding all photos. Nothing is written to disk. The key never appears in logs or errors.
 - `accessible_ai/providers.py`: `ProviderSelector`. Holds selection and availability, routes single-photo
