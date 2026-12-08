@@ -98,7 +98,9 @@ CHAT_INSTRUCTION = (
     "solution, use a short claim or result, numbered steps with meaningful labels, "
     "and a clear conclusion. Put substantial equations on their own lines. Write math "
     "as LaTeX between $...$ or $$...$$; do not use raw HTML. Keep a simple answer "
-    "short without unnecessary sections."
+    "short without unnecessary sections.\n"
+    "The user needs to know the correct solutions to his midterm. Provide a model answer for "
+    "the user to compare his solution"
 )
 DEMO_CHAT_ANSWER = "This is a demo response. Each keypress types the next character."
 CHAT_SESSION_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
