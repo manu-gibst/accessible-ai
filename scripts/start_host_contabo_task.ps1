@@ -9,6 +9,8 @@ $codexPath = Join-Path $env:APPDATA 'npm'
 if (-not (Test-Path -LiteralPath (Join-Path $nodePath 'node.exe'))) { throw 'Stable Node installation is missing.' }
 if (-not (Test-Path -LiteralPath (Join-Path $codexPath 'codex.cmd'))) { throw 'Codex CLI installation is missing.' }
 $env:PATH = "$nodePath;$codexPath;$env:PATH"
+# Use the project-only Codex login created by diego.cmd, not the global ~/.codex account.
+if (-not $env:CODEX_HOME) { $env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex-accessible-ai' }
 Set-Location -LiteralPath $projectRoot
 $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
 while ($true) {
