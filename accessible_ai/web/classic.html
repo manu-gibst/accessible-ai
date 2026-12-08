@@ -32,6 +32,14 @@
     textarea { resize: vertical; }
     :focus-visible { outline: 3px solid #76d5bc; outline-offset: 3px; }
     #preview, #capture-preview { width: 100%; max-height: 320px; object-fit: contain; border-radius: 10px; background: #0e1b1d; margin-top: 18px; }
+    .capture-stage { position: relative; }
+    #page-overlay { position: absolute; pointer-events: none; overflow: visible; }
+    #page-overlay[hidden] { display: none; }
+    #page-overlay .page-quad { fill: rgba(118, 213, 188, 0.12); stroke: #76d5bc; stroke-width: 3; }
+    #page-overlay .page-content { fill: none; stroke: #ffd166; stroke-width: 2; stroke-dasharray: 6 5; }
+    #page-overlay .corner { fill: #76d5bc; stroke: #0c1719; stroke-width: 2; }
+    #page-overlay .corner.inferred { fill: none; stroke: #ff8a8a; stroke-width: 3; stroke-dasharray: 3 3; }
+    #page-overlay .arrow { stroke: #ff8a8a; stroke-width: 3; }
     #send, #camera-submit { width: 100%; margin-top: 16px; }
     #status { margin-bottom: 12px; }
     progress { width: 100%; accent-color: #76d5bc; }
@@ -126,7 +134,11 @@
   <section aria-labelledby="capture-heading">
     <h2 id="capture-heading">2. Camera photo</h2>
     <p id="capture-caption" class="small">Press the wearable button to take a photo, even while AI works on the previous one. The newest pending photo replaces the last. Check it here, then press Submit photo to ask AI.</p>
-    <img id="capture-preview" alt="Most recent photo received while this page was open" hidden>
+    <div class="capture-stage">
+      <img id="capture-preview" alt="Most recent photo received while this page was open" hidden>
+      <svg id="page-overlay" aria-hidden="true" hidden></svg>
+    </div>
+    <p id="page-verdict" class="small" aria-live="polite"></p>
     <p><a id="capture-full" target="_blank" rel="noopener" hidden>Open full-size photo</a></p>
     <label class="instructions" for="camera-prompt">Instructions for this camera photo (optional)</label>
     <textarea id="camera-prompt" rows="2" maxlength="8000" placeholder="Answer the question in this photo…"></textarea>
@@ -187,6 +199,73 @@
   element('camera-source').value = cameraSource;
   const phoneCameraUrl = new URL('/phone-camera.html', location.href);
   if (accessToken) phoneCameraUrl.searchParams.set('token', accessToken);
+  let pageCheck = null;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function svgElement(name, attributes) {
+    const node = document.createElementNS(SVG_NS, name);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    return node;
+  }
+  // The photo is letterboxed (object-fit: contain), so the overlay must cover the drawn image
+  // rectangle, not the <img> element.
+  function drawnImageRect(image) {
+    const boxWidth = image.clientWidth, boxHeight = image.clientHeight;
+    const naturalWidth = image.naturalWidth, naturalHeight = image.naturalHeight;
+    if (!naturalWidth || !naturalHeight || !boxWidth || !boxHeight) return null;
+    const scale = Math.min(boxWidth / naturalWidth, boxHeight / naturalHeight);
+    const width = naturalWidth * scale, height = naturalHeight * scale;
+    return {left: image.offsetLeft + (boxWidth - width) / 2,
+            top: image.offsetTop + (boxHeight - height) / 2, width, height};
+  }
+  function clearPageCheck() {
+    pageCheck = null;
+    element('page-overlay').setAttribute('hidden', '');
+    element('page-overlay').replaceChildren();
+    element('page-verdict').textContent = '';
+  }
+  function renderPageCheck() {
+    const overlay = element('page-overlay');
+    if (!pageCheck || pageCheck.ok === null || pageCheck.ok === undefined) {
+      overlay.setAttribute('hidden', '');
+      element('page-verdict').textContent = '';
+      return;
+    }
+    element('page-verdict').textContent = pageCheck.ok ? 'Photo OK' : 'Retake photo';
+    const rect = pageCheck.corners ? drawnImageRect(element('capture-preview')) : null;
+    if (!rect) { overlay.setAttribute('hidden', ''); return; }
+    overlay.style.left = `${rect.left}px`;
+    overlay.style.top = `${rect.top}px`;
+    overlay.style.width = `${rect.width}px`;
+    overlay.style.height = `${rect.height}px`;
+    overlay.setAttribute('viewBox', `0 0 ${rect.width} ${rect.height}`);
+    const toPoint = ([x, y]) => [x * rect.width, y * rect.height];
+    const joined = points => points.map(point => point.join(',')).join(' ');
+    const quad = pageCheck.corners.map(toPoint);
+    const children = [svgElement('polygon', {class: 'page-quad', points: joined(quad)})];
+    if (pageCheck.content_corners) {
+      children.push(svgElement('polygon', {
+        class: 'page-content', points: joined(pageCheck.content_corners.map(toPoint)),
+      }));
+    }
+    quad.forEach(([x, y], index) => {
+      const visible = Boolean(pageCheck.visible && pageCheck.visible[index]);
+      const cx = Math.min(Math.max(x, 0), rect.width);
+      const cy = Math.min(Math.max(y, 0), rect.height);
+      children.push(svgElement('circle', {
+        class: visible ? 'corner' : 'corner inferred', cx, cy, r: 8,
+      }));
+      if (!visible) {  // off-frame corner: clamp to the edge and point toward it
+        const dx = x - cx, dy = y - cy, length = Math.hypot(dx, dy) || 1;
+        children.push(svgElement('line', {
+          class: 'arrow', x1: cx, y1: cy, x2: cx + dx / length * 16, y2: cy + dy / length * 16,
+        }));
+      }
+    });
+    overlay.replaceChildren(...children);
+    overlay.removeAttribute('hidden');
+  }
+  element('capture-preview').addEventListener('load', renderPageCheck);
+  addEventListener('resize', renderPageCheck);
   function setBackend(mode) {
     backendMode = mode;
     try { localStorage.setItem(backendKey, mode); } catch {}
@@ -440,6 +519,7 @@
       if (message.type === 'camera_state') {
         if (!message.staged && stagedCaptureId !== null) {
           stagedCaptureId = null;
+          clearPageCheck();
           element('capture-preview').hidden = true;
           element('capture-full').hidden = true;
           element('capture-caption').textContent = 'The pending photo is no longer available. Press the wearable button to take another.';
@@ -461,6 +541,7 @@
         if (message.capture_id === stagedCaptureId) {
           stagedCaptureId = null;
           cameraSubmitting = false;
+          clearPageCheck();
           element('capture-preview').hidden = true;
           element('capture-full').hidden = true;
           element('capture-caption').textContent = 'Photo discarded. Press the wearable button to take another.';
@@ -469,8 +550,15 @@
         }
         return;
       }
+      if (message.type === 'page_check') {
+        if (message.capture_id !== stagedCaptureId) return;
+        pageCheck = message;
+        renderPageCheck();
+        return;
+      }
       if (message.type === 'image_preview') {
         if (!message.staged && stagedCaptureId !== null) return;
+        clearPageCheck();
         const bytes = Uint8Array.from(atob(message.data), character => character.charCodeAt(0));
         if (captureUrl) URL.revokeObjectURL(captureUrl);
         captureUrl = URL.createObjectURL(new Blob([bytes], {type: 'image/jpeg'}));
@@ -495,6 +583,7 @@
       if (message.type !== 'status') return;
       if (message.backend === 'cloud' && backendMode !== 'cloud') setBackend('cloud');
       if (message.phase === 'generating' && message.request_id !== lastPreviewRequestId && stagedCaptureId === null) {
+        clearPageCheck();
         element('capture-preview').hidden = true;
         element('capture-full').hidden = true;
         element('capture-caption').textContent = 'Processing the new photo…';

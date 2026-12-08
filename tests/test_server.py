@@ -4,8 +4,9 @@ from io import BytesIO
 import json
 import re
 import tempfile
+import threading
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 from PIL import Image
@@ -15,6 +16,7 @@ from websockets.exceptions import InvalidStatus
 
 from accessible_ai.server import Application, normalize_image, preview_jpeg
 from accessible_ai.photos import PhotoStore
+from accessible_ai.page_check import PageCheck
 from accessible_ai.state import ResponseState
 
 
@@ -247,6 +249,61 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 publisher.cancel()
                 await asyncio.gather(publisher, return_exceptions=True)
 
+    async def test_several_photos_become_one_claude_chat_with_one_answer(self):
+        chat = Mock()
+        chat.start_session.return_value = "11111111-1111-4111-8111-111111111111"
+        chat.answer = AsyncMock(return_value="One answer for both")
+        chat.remove = Mock()
+        self.app.chat_provider = chat
+        with tempfile.TemporaryDirectory() as directory:
+            self.app.photos = PhotoStore(directory)
+            ids = [self.app.photos.add(image_bytes())["id"] for _ in range(2)]
+            publisher = asyncio.create_task(self.app.publish())
+            try:
+                async with connect(self.url + "?preview=1") as viewer:
+                    await viewer.recv()
+                    await viewer.recv()
+                    await viewer.send(json.dumps({"type": "gallery_like", "ids": ids,
+                                                  "prompt": "Compare"}))
+                    while True:
+                        gallery = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                        if gallery.get("type") == "gallery_list" and any(
+                                item["ai_status"] == "done" for item in gallery["photos"]):
+                            break
+                    by_id = {item["id"]: item for item in gallery["photos"]}
+                    self.assertEqual(by_id[ids[0]]["answer"], "One answer for both")
+                    self.assertEqual(by_id[ids[0]]["photo_ids"], ids)
+                    self.assertEqual(by_id[ids[1]]["merged_into"], ids[0])
+                    _, session, images, instruction = chat.answer.await_args.args
+                    self.assertEqual(session, "11111111-1111-4111-8111-111111111111")
+                    self.assertEqual(len(images), 2)
+                    self.assertIn("Compare", instruction)
+                    await viewer.send(json.dumps({"type": "gallery_remove", "id": ids[0]}))
+                    while True:
+                        gallery = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                        if gallery.get("type") == "gallery_list":
+                            break
+                    self.assertEqual(gallery["photos"], [])
+                    chat.remove.assert_called_once_with(ids[0])
+            finally:
+                publisher.cancel()
+                await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_several_photos_without_claude_chats_are_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.app.photos = PhotoStore(directory)
+            ids = [self.app.photos.add(image_bytes())["id"] for _ in range(2)]
+            async with connect(self.url + "?preview=1") as viewer:
+                await viewer.recv()
+                await viewer.recv()
+                await viewer.send(json.dumps({"type": "gallery_like", "ids": ids}))
+                while True:
+                    message = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                    if message.get("type") == "error":
+                        break
+                self.assertIn("Claude Code", message["message"])
+            self.assertEqual(self.app.photos.get(ids[0])["state"], "Pending")
+
     async def test_discard_releases_camera_for_a_new_photo_without_ai(self):
         async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
             await viewer.recv()
@@ -287,7 +344,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(second["capture_id"], first["capture_id"])
             with Image.open(BytesIO(base64.b64decode(second["data"]))) as preview:
                 self.assertEqual(preview.size, (16, 12))
-            self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+            self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
             self.claude.generate.assert_not_called()
 
     async def test_camera_can_stage_next_photo_while_previous_answer_generates(self):
@@ -331,13 +388,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                                              item["type"] == "image_preview" and
                                              item.get("capture_id") != first["capture_id"])
                 self.assertEqual(self.state.snapshot()["phase"], "generating")
-                self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+                self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
                 release.set()
                 ready = await receive_until(camera, lambda item:
                                             item.get("phase") == "ready" and
                                             item["request_id"] == 1)
                 self.assertEqual(ready["response"], "First answer")
-                self.assertEqual(self.app.staged_photo[0], second["capture_id"])
+                self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
                 await viewer.send(json.dumps({
                     "type": "submit_camera", "capture_id": second["capture_id"],
                 }))
@@ -457,6 +514,264 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         await self.app.job
         self.assertEqual(self.state.snapshot()["phase"], "error")
         self.assertIn("timed out", self.state.snapshot()["message"])
+
+
+class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
+    RESULT = PageCheck(
+        ok=True, corners=((0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)),
+        visible=(True, True, True, True), inferred=False, content_fraction=1.0,
+        content_corners=None, cut_text=False)
+
+    async def asyncSetUp(self):
+        self.gates = []   # one threading.Event per checker call; a missing gate means "no wait"
+        self.calls = 0
+        self.fail = False
+        self.claude = AsyncMock()
+        self.claude.generate.return_value = "Image answer"
+        self.app = Application(ResponseState(), self.claude, manual_camera_submit=True,
+                               page_checker=self.checker)
+        self.server = await serve(self.app.connection, "127.0.0.1", 0,
+                                  process_request=self.app.http_request)
+        self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/ws"
+
+    def checker(self, image):
+        index = self.calls
+        self.calls += 1
+        if self.fail:
+            raise RuntimeError("boom")
+        if index < len(self.gates):
+            self.gates[index].wait(5)
+        return self.RESULT
+
+    async def asyncTearDown(self):
+        for gate in self.gates:
+            gate.set()
+        await asyncio.gather(*self.app.page_check_tasks, return_exceptions=True)
+        self.server.close()
+        await self.server.wait_closed()
+        if self.app.job:
+            await self.app.job
+
+    async def next_of(self, websocket, kind):
+        while True:
+            message = json.loads(await asyncio.wait_for(websocket.recv(), 3))
+            if message["type"] == kind:
+                return message
+
+    def photo(self):
+        return json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode()})
+
+    async def test_preview_is_sent_before_the_check_finishes(self):
+        gate = threading.Event()
+        self.gates.append(gate)
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await viewer.recv()
+            await viewer.recv()  # camera_state
+            await camera.recv()
+            await camera.send(self.photo())
+            preview = await self.next_of(viewer, "image_preview")
+            self.assertTrue(preview["staged"])
+            self.assertIsNone(self.app.staged_photo.page)
+            gate.set()
+            result = await self.next_of(viewer, "page_check")
+            self.assertEqual(result["capture_id"], preview["capture_id"])
+            self.assertTrue(result["ok"])
+            self.assertEqual(len(result["corners"]), 4)
+            self.assertEqual(json.loads(json.dumps(self.app.staged_photo.page)), result)
+
+    async def test_reconnecting_viewer_receives_the_stored_result(self):
+        async with connect(self.url + "?preview=1") as first, connect(self.url) as camera:
+            await first.recv()
+            await first.recv()
+            await camera.recv()
+            await camera.send(self.photo())
+            await self.next_of(first, "page_check")
+            async with connect(self.url + "?preview=1") as second:
+                kinds = [json.loads(await asyncio.wait_for(second.recv(), 3))["type"]
+                         for _ in range(4)]
+        self.assertEqual(kinds, ["status", "camera_state", "image_preview", "page_check"])
+
+    async def test_late_result_for_a_replaced_photo_is_dropped(self):
+        first_gate = threading.Event()
+        self.gates.append(first_gate)
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await viewer.recv()
+            await viewer.recv()
+            await camera.recv()
+            await camera.send(self.photo())
+            first = await self.next_of(viewer, "image_preview")
+            for _ in range(300):  # wait until the first (blocked) check has started
+                if self.calls >= 1:
+                    break
+                await asyncio.sleep(0.01)
+            await camera.send(self.photo())
+            second = await self.next_of(viewer, "image_preview")
+            self.assertNotEqual(first["capture_id"], second["capture_id"])
+            result = await self.next_of(viewer, "page_check")
+            self.assertEqual(result["capture_id"], second["capture_id"])
+            first_gate.set()
+            await asyncio.gather(*self.app.page_check_tasks)
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.next_of(viewer, "page_check"), 0.3)
+
+    async def test_failed_check_reports_no_result_and_leaves_staging_intact(self):
+        self.fail = True
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await viewer.recv()
+            await viewer.recv()
+            await camera.recv()
+            with self.assertLogs("accessible_ai.server", level="WARNING") as logs:
+                await camera.send(self.photo())
+                result = await self.next_of(viewer, "page_check")
+            self.assertEqual(logs.output, ["WARNING:accessible_ai.server:Page check failed"])
+            self.assertIsNone(result["ok"])
+            self.assertIsNone(result["corners"])
+            self.assertIsNotNone(self.app.staged_photo)
+            await viewer.send(json.dumps({"type": "submit_camera",
+                                          "capture_id": result["capture_id"]}))
+            accepted = await self.next_of(camera, "camera_submitted")
+            self.assertEqual(accepted["request_id"], 1)
+
+    async def test_no_checker_means_no_page_check_message(self):
+        self.app.page_checker = None
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await viewer.recv()
+            await viewer.recv()
+            await camera.recv()
+            await camera.send(self.photo())
+            await self.next_of(viewer, "image_preview")
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.next_of(viewer, "page_check"), 0.3)
+
+
+class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
+    CORNERS = ((0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9))
+
+    async def asyncSetUp(self):
+        self.calls = []
+        self.gate = None
+        self.result = self.CORNERS
+        self.app = Application(ResponseState(), AsyncMock(), live_checker=self.checker)
+        self.server = await serve(self.app.connection, "127.0.0.1", 0,
+                                  process_request=self.app.http_request)
+        self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/ws"
+        jpeg = BytesIO()
+        Image.new("RGB", (160, 120), "white").save(jpeg, "JPEG")
+        self.frame = json.dumps({"type": "stream_frame",
+                                 "data": base64.b64encode(jpeg.getvalue()).decode()})
+
+    def checker(self, data):
+        self.calls.append(data)
+        if self.gate is not None:
+            self.gate.wait(5)
+        return self.result
+
+    async def asyncTearDown(self):
+        if self.gate is not None:
+            self.gate.set()
+        await asyncio.gather(*self.app.page_check_tasks, return_exceptions=True)
+        self.server.close()
+        await self.server.wait_closed()
+
+    async def next_of(self, websocket, kind):
+        while True:
+            message = json.loads(await asyncio.wait_for(websocket.recv(), 3))
+            if message["type"] == kind:
+                return message
+
+    async def open_pair(self, viewer, camera, source="wearable"):
+        await viewer.recv()  # status
+        await viewer.recv()  # camera_state
+        await camera.recv()  # status
+        await viewer.send(json.dumps({"type": "stream_subscribe", "enabled": True,
+                                      "source": source}))
+        await self.next_of(camera, "stream_control")
+
+    async def test_stream_frame_is_followed_by_the_page_outline(self):
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await self.open_pair(viewer, camera)
+            await camera.send(self.frame)
+            self.assertEqual((await self.next_of(viewer, "stream_frame"))["type"], "stream_frame")
+            live = await self.next_of(viewer, "page_live")
+            self.assertEqual(live["source"], "wearable")
+            self.assertEqual(live["corners"], [list(point) for point in self.CORNERS])
+            self.assertEqual(len(self.calls), 1)
+
+    async def test_no_page_reports_null_corners(self):
+        self.result = None
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await self.open_pair(viewer, camera)
+            await camera.send(self.frame)
+            live = await self.next_of(viewer, "page_live")
+            self.assertIsNone(live["corners"])
+
+    async def test_frames_are_skipped_while_a_check_is_running(self):
+        self.gate = threading.Event()
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await self.open_pair(viewer, camera)
+            await camera.send(self.frame)
+            await self.next_of(viewer, "stream_frame")
+            for _ in range(300):
+                if self.calls:
+                    break
+                await asyncio.sleep(0.01)
+            await camera.send(self.frame)
+            await self.next_of(viewer, "stream_frame")  # still forwarded
+            self.assertEqual(len(self.calls), 1)
+            self.gate.set()
+            await self.next_of(viewer, "page_live")
+            await asyncio.gather(*self.app.page_check_tasks)
+            await camera.send(self.frame)
+            await self.next_of(viewer, "page_live")
+            self.assertEqual(len(self.calls), 2)
+
+    async def test_failing_checker_reports_no_page_and_keeps_streaming(self):
+        def failing(data):
+            raise RuntimeError("boom")
+        self.app.live_checker = failing
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await self.open_pair(viewer, camera)
+            with self.assertLogs("accessible_ai.server", level="WARNING") as logs:
+                await camera.send(self.frame)
+                live = await self.next_of(viewer, "page_live")
+            self.assertEqual(logs.output, ["WARNING:accessible_ai.server:Live page check failed"])
+            self.assertIsNone(live["corners"])
+
+    async def test_probe_frame_gets_the_outline_for_that_viewer_only(self):
+        async with connect(self.url + "?preview=1") as viewer, \
+                connect(self.url + "?preview=1") as other, connect(self.url) as camera:
+            await viewer.recv()
+            await viewer.recv()
+            await other.recv()
+            await other.recv()
+            await camera.recv()
+            await viewer.send(json.dumps({"type": "page_probe",
+                                          "data": json.loads(self.frame)["data"]}))
+            live = await self.next_of(viewer, "page_live")
+            self.assertEqual(live["source"], "device")
+            self.assertEqual(live["corners"], [list(point) for point in self.CORNERS])
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.next_of(other, "page_live"), 0.3)
+
+    async def test_camera_cannot_send_probe_frames_and_bad_frames_are_rejected(self):
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await viewer.recv()
+            await viewer.recv()
+            await camera.recv()
+            await camera.send(json.dumps({"type": "page_probe", "data": "AAAA"}))
+            self.assertEqual((await self.next_of(camera, "error"))["type"], "error")
+            await viewer.send(json.dumps({"type": "page_probe", "data": "AAAA"}))
+            self.assertEqual((await self.next_of(viewer, "error"))["type"], "error")
+            self.assertEqual(self.calls, [])
+
+    async def test_no_checker_means_no_outline_message(self):
+        self.app.live_checker = None
+        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            await self.open_pair(viewer, camera)
+            await camera.send(self.frame)
+            await self.next_of(viewer, "stream_frame")
+            with self.assertRaises(asyncio.TimeoutError):
+                await asyncio.wait_for(self.next_of(viewer, "page_live"), 0.3)
 
 
 class AuthenticatedServerTests(unittest.IsolatedAsyncioTestCase):

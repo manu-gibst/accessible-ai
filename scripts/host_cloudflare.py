@@ -130,6 +130,10 @@ def resolved_origin_response(hostname):
     raise OSError(f"Resolved connector could not be reached: {last_error}")
 
 
+# Text that only the app's home page has: the ClearLens page (/) or the classic page.
+APP_PAGE_MARKERS = (b"ClearLens AI", b"A picture in.")
+
+
 def probe_origin(origin):
     try:
         with urllib.request.urlopen(origin + "/", timeout=3) as response:
@@ -145,7 +149,7 @@ def probe_origin(origin):
         status, body = resolved_origin_response(hostname)
     if status != 200:
         raise OSError(f"Connector returned HTTP {status}.")
-    if b"A picture in." not in body:
+    if not any(marker in body for marker in APP_PAGE_MARKERS):
         raise OSError("Connector returned a page other than the desktop app.")
 
 

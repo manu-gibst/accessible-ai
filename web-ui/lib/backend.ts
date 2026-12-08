@@ -18,6 +18,10 @@ export interface GalleryPhoto {
   error: string;
   /** Base64 JPEG, 360px. */
   thumbnail: string;
+  /** On the first photo of a multi-photo chat: every photo in it, in order. */
+  photo_ids?: string[];
+  /** On the other photos of a multi-photo chat: the first photo, which holds the chat. */
+  merged_into?: string;
 }
 
 export interface ServerStatus {
@@ -42,6 +46,19 @@ export interface WhatsAppState {
 }
 
 export type StreamSource = 'wearable' | 'phone';
+
+/**
+ * Latest live check of the camera preview for a paper page (accessible_ai/page_check.py).
+ * `corners` are the page's four corners as fractions of the frame the PC checked, clockwise
+ * from the corner nearest the top-left; null means no page with four visible corners.
+ * `source` says which preview it belongs to ('device' is this browser's own camera).
+ */
+export interface PageLive {
+  source: StreamSource | 'device';
+  corners: [number, number][] | null;
+  /** Browser time the result arrived, to hide an outline when results stop coming. */
+  at: number;
+}
 export type BackendMode = 'desktop' | 'cloud';
 
 export const MAX_WHATSAPP_NUMBERS = 5;
@@ -94,6 +111,7 @@ export function useBackend() {
   const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
   const [fullImages, setFullImages] = useState<Record<string, string>>({});
   const [streamFrame, setStreamFrame] = useState<string | null>(null);
+  const [pageLive, setPageLive] = useState<PageLive | null>(null);
   const [phoneConnected, setPhoneConnected] = useState(false);
   const [lastError, setLastError] = useState('');
   const [knowledge, setKnowledge] = useState<KnowledgeStatus>({
@@ -188,6 +206,9 @@ export function useBackend() {
           case 'stream_frame':
             setStreamFrame(`data:image/jpeg;base64,${message.data}`);
             break;
+          case 'page_live':
+            setPageLive({ source: message.source, corners: message.corners, at: Date.now() });
+            break;
           case 'knowledge_status':
             setKnowledge({ loaded: true, documents: message.documents, excerpts: message.excerpts });
             setKnowledgeBusy(false);
@@ -221,6 +242,7 @@ export function useBackend() {
       socket.onclose = () => {
         setConnected(false);
         setStreamFrame(null);
+        setPageLive(null);
         if (waiterRef.current) {
           const waiter = waiterRef.current;
           waiterRef.current = null;
@@ -290,11 +312,14 @@ export function useBackend() {
     (enabled: boolean, source: StreamSource) => {
       streamRef.current = { enabled, source };
       setStreamFrame(null);
+      setPageLive(null);
       send({ type: 'stream_subscribe', enabled, source });
     },
     [send]
   );
 
+  /** Send one small JPEG (base64, at most 640 x 480) of this browser's camera for a page check. */
+  const probePage = useCallback((data: string) => send({ type: 'page_probe', data }), [send]);
   const requestPhoneCapture = useCallback(() => send({ type: 'capture_request', source: 'phone' }), [send]);
   const fetchFullImage = useCallback((id: string) => send({ type: 'gallery_get', id }), [send]);
   const removePhoto = useCallback((id: string) => send({ type: 'gallery_remove', id }), [send]);
@@ -310,40 +335,36 @@ export function useBackend() {
   }, []);
 
   /**
-   * Sends pending gallery photos to AI one at a time. The backend answers one photo per
-   * request, so several photos become several chats.
-   * UNIMPLEMENTED(multi-image-chat): one AI answer across several images in a single chat.
+   * Sends pending gallery photos to AI as one chat: one Claude Code session, one answer. The
+   * first id holds the chat. Resolves to the ids sent, or [] if the PC refused them.
    */
   const sendPhotosToAi = useCallback(
     async (ids: string[]): Promise<string[]> => {
-      const sent: string[] = [];
       setLastError('');
-      for (const id of ids) {
-        try {
-          await waitFor(() => !['generating', 'typing'].includes(statusRef.current?.phase ?? ''), 240_000);
-          if (!send({ type: 'gallery_like', id })) throw new Error('Connection lost. Try again.');
-          errorRef.current = '';
-          // The gallery update that marks the photo as Processing arrives after the like is
-          // accepted. Wait for it (or for a rejection) before waiting for the answer.
-          await waitFor(() => {
-            const photo = photosRef.current.find((item) => item.id === id);
-            if (errorRef.current) throw new Error(errorRef.current);
-            return !photo || photo.state !== 'Pending';
-          }, 20_000);
-          sent.push(id);
-          // Wait for this photo's answer (or failure, which returns it to Pending).
-          await waitFor(() => {
-            const photo = photosRef.current.find((item) => item.id === id);
-            return !photo || photo.ai_status !== 'processing';
-          }, 400_000);
-          const result = photosRef.current.find((item) => item.id === id);
-          if (result?.error) throw new Error(result.error);
-        } catch (error) {
-          setLastError(error instanceof Error ? error.message : String(error));
-          break;
-        }
+      const first = ids[0];
+      try {
+        await waitFor(() => !['generating', 'typing'].includes(statusRef.current?.phase ?? ''), 240_000);
+        errorRef.current = '';
+        if (!send({ type: 'gallery_like', ids })) throw new Error('Connection lost. Try again.');
+        // The gallery update that marks the photo as Processing arrives after the request is
+        // accepted. Wait for it (or for a rejection) before waiting for the answer.
+        await waitFor(() => {
+          const photo = photosRef.current.find((item) => item.id === first);
+          if (errorRef.current) throw new Error(errorRef.current);
+          return !photo || photo.state !== 'Pending';
+        }, 20_000);
+        // Wait for the answer (or a failure, which returns every photo to Pending).
+        await waitFor(() => {
+          const photo = photosRef.current.find((item) => item.id === first);
+          return !photo || photo.ai_status !== 'processing';
+        }, 400_000);
+        const result = photosRef.current.find((item) => item.id === first);
+        if (result?.error) throw new Error(result.error);
+        return ids;
+      } catch (error) {
+        setLastError(error instanceof Error ? error.message : String(error));
+        return [];
       }
-      return sent;
     },
     [send, waitFor]
   );
@@ -443,6 +464,7 @@ export function useBackend() {
     photos,
     fullImages,
     streamFrame,
+    pageLive,
     phoneConnected,
     lastError,
     clearError: () => setLastError(''),
@@ -450,6 +472,7 @@ export function useBackend() {
     knowledgeBusy,
     whatsapp,
     subscribeStream,
+    probePage,
     requestPhoneCapture,
     fetchFullImage,
     removePhoto,

@@ -14,9 +14,13 @@ import time
 import unittest
 from urllib.parse import quote, urlsplit
 
+import cv2
 from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 from websockets.sync.client import connect
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from page_synth import a4_quad, render_scene  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -264,6 +268,52 @@ class BrowserTests(unittest.TestCase):
             expect(self.page.locator("#response")).to_have_text(DEMO_RESPONSE)
             expect(self.page.locator("#camera-submit")).to_be_disabled()
             self.assertEqual(self.page.locator("#token").count(), 0)
+
+    def send_scene(self, scene):
+        png = cv2.imencode(".png", scene)[1].tobytes()
+        parsed = urlsplit(self.base_url)
+        camera = connect(f"ws://{parsed.netloc}/ws?{parsed.query}")
+        self.addCleanup(camera.close)
+        camera.recv(timeout=3)
+        camera.send(json.dumps({
+            "type": "image", "data": base64.b64encode(png).decode("ascii"), "prompt": "",
+        }))
+
+    def test_page_check_outlines_the_page_on_the_drawn_image_area(self):
+        self.open_app()
+        self.send_scene(render_scene(a4_quad((0.5, 0.45))))
+        expect(self.page.locator("#page-verdict")).to_have_text("Photo OK")
+        expect(self.page.locator("#page-overlay")).to_be_visible()
+        expect(self.page.locator("#page-overlay .page-quad")).to_have_count(1)
+        expect(self.page.locator("#page-overlay .corner")).to_have_count(4)
+        geometry = self.page.evaluate("""() => {
+            const image = document.querySelector('#capture-preview');
+            const box = image.getBoundingClientRect();
+            const overlay = document.querySelector('#page-overlay').getBoundingClientRect();
+            return {box: [box.left, box.top, box.right, box.bottom],
+                    overlay: [overlay.left, overlay.top, overlay.right, overlay.bottom],
+                    natural: [image.naturalWidth, image.naturalHeight]};
+        }""")
+        left, top, right, bottom = geometry["overlay"]
+        box = geometry["box"]
+        self.assertGreaterEqual(left, box[0] - 1)
+        self.assertGreaterEqual(top, box[1] - 1)
+        self.assertLessEqual(right, box[2] + 1)
+        self.assertLessEqual(bottom, box[3] + 1)
+        # object-fit: contain letterboxes this tall photo, so the overlay must be narrower
+        # than the element and have the photo's own aspect ratio.
+        self.assertLess(right - left, (box[2] - box[0]) - 10)
+        natural_w, natural_h = geometry["natural"]
+        self.assertAlmostEqual((right - left) / (bottom - top), natural_w / natural_h, delta=0.01)
+        expect(self.page.locator("#camera-submit")).to_be_enabled()  # warn, never block
+
+    def test_page_check_asks_for_a_retake_without_blocking_submit(self):
+        self.open_app()
+        self.send_scene(render_scene([(-5, -5), (-4, -5), (-4, -4), (-5, -4)],
+                                     background="clutter"))
+        expect(self.page.locator("#page-verdict")).to_have_text("Retake photo")
+        expect(self.page.locator("#page-overlay")).to_be_hidden()
+        expect(self.page.locator("#camera-submit")).to_be_enabled()
 
     def test_staged_camera_photo_survives_page_open(self):
         parsed = urlsplit(self.base_url)

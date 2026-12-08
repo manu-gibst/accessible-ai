@@ -11,7 +11,6 @@ import {
   FolderUp,
   Loader2,
   Plus,
-  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import { CAMERA_SOURCE_OPTIONS } from '@/lib/camera-sources';
@@ -22,7 +21,6 @@ import {
   type Backend,
 } from '@/lib/backend';
 import type { CameraSourceOption } from '@/lib/types';
-import { UnimplementedBadge } from './UnimplementedBadge';
 
 interface SettingsViewProps {
   backend: Backend;
@@ -182,36 +180,6 @@ export function SettingsView({
           </button>
         </div>
       )}
-
-      {/* Section: Image Reviewer Gate */}
-      {/* UNIMPLEMENTED(image-reviewer): nothing on the backend checks a camera frame's quality
-          before a snap. The switch is shown disabled until a reviewer exists. */}
-      <div className="flex flex-col gap-4 rounded-2xl border-2 border-[#2E3444] bg-[#14171F] p-5">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-3">
-            <ShieldCheck className="mt-0.5 h-6 w-6 shrink-0 text-[#94A3B8]" aria-hidden="true" />
-            <div>
-              <h2 className="flex flex-wrap items-center gap-2 font-[family-name:var(--font-display)] text-lg font-bold text-[#F8FAFC]">
-                Image Reviewer <UnimplementedBadge />
-              </h2>
-              <p className="mt-1 text-sm leading-relaxed text-[#CBD5E1] sm:text-base">
-                Allow snapping a picture only when the current camera frame passes review. Not
-                available yet.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            role="switch"
-            aria-checked={false}
-            disabled
-            className="flex min-h-[52px] min-w-[132px] items-center justify-center gap-2.5 rounded-xl border-2 border-[#3F475C] bg-[#1C202B] px-4 py-2.5 text-base font-bold text-[#E2E8F0] whitespace-nowrap shrink-0 opacity-50"
-          >
-            <span>Disabled</span>
-          </button>
-        </div>
-      </div>
 
       {/* Section 1: Camera Source Options */}
       <div className="flex flex-col gap-4 rounded-2xl border-2 border-[#2E3444] bg-[#14171F] p-5">
