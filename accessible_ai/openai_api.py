@@ -11,11 +11,12 @@ from .claude import CHAT_IMAGE_LIMIT, DEFAULT_PROMPT, DEMO_CHAT_ANSWER
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 OPENAI_MODEL = "gpt-6.1-sol"
 KEY_VARIABLE = "852_OPENAI_KEY"
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_MODEL = "openai/gpt-6.1-sol"
+OPENROUTER_KEY_VARIABLE = "OPENROUTER_API_KEY"
+# Without a cap, OpenRouter holds back credit for the model's whole output limit (65,536 tokens).
+OPENROUTER_MAX_TOKENS = 8192
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-
-
-def api_key():
-    return os.environ.get(KEY_VARIABLE, "").strip()
 
 
 def image_mime(image):
@@ -27,26 +28,42 @@ def data_uri(image):
 
 
 class OpenAIAnswer:
-    """Answers images through the OpenAI API (an HTTPS call, nothing written to disk).
+    """Answers images through an OpenAI-compatible chat API (OpenAI, or OpenRouter).
+
+    It is an HTTPS call and nothing is written to disk. `key_variable` names the environment
+    variable that holds the API key; the key is read per request and never logged.
 
     It has the same chat interface as ClaudeChat, but a chat is one stateless request
     that carries every photo; the API keeps no session.
     """
 
-    def __init__(self, model=OPENAI_MODEL, timeout=180, demo=False, url=OPENAI_URL):
+    def __init__(self, model=OPENAI_MODEL, timeout=180, demo=False, url=OPENAI_URL,
+                 key_variable=KEY_VARIABLE, name="OpenAI", max_tokens=None):
         self.model, self.timeout, self.demo, self.url = model or OPENAI_MODEL, timeout, demo, url
+        self.key_variable, self.name, self.max_tokens = key_variable, name, max_tokens
+
+    def api_key(self):
+        return os.environ.get(self.key_variable, "").strip()
 
     @property
     def available(self):
-        return self.demo or bool(api_key())
+        return self.demo or bool(self.api_key())
+
+    @classmethod
+    def openrouter(cls, model=None, timeout=180, demo=False):
+        return cls(model or OPENROUTER_MODEL, timeout, demo, OPENROUTER_URL,
+                   OPENROUTER_KEY_VARIABLE, "OpenRouter", OPENROUTER_MAX_TOKENS)
 
     def _request(self, images, prompt):
-        key = api_key()
+        key = self.api_key()
         if not key:
-            raise RuntimeError(f"OpenAI needs {KEY_VARIABLE} set on the PC.")
+            raise RuntimeError(f"{self.name} needs {self.key_variable} set on the PC.")
         content = [{"type": "text", "text": prompt or DEFAULT_PROMPT}]
         content += [{"type": "image_url", "image_url": {"url": data_uri(image)}} for image in images]
-        body = json.dumps({"model": self.model, "messages": [{"role": "user", "content": content}]})
+        payload = {"model": self.model, "messages": [{"role": "user", "content": content}]}
+        if self.max_tokens:
+            payload["max_tokens"] = self.max_tokens
+        body = json.dumps(payload)
         request = urllib.request.Request(
             self.url, data=body.encode("utf-8"), method="POST",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
@@ -61,17 +78,17 @@ class OpenAIAnswer:
                 pass
             if key in detail:
                 detail = ""
-            raise RuntimeError(f"OpenAI request failed (HTTP {error.code}). {detail[:300]}".strip()) from None
+            raise RuntimeError(f"{self.name} request failed (HTTP {error.code}). {detail[:300]}".strip()) from None
         except urllib.error.URLError as error:
             if isinstance(error.reason, TimeoutError):
                 raise TimeoutError from None
-            raise RuntimeError("Could not reach the OpenAI API. Check the PC's internet connection.") from None
+            raise RuntimeError(f"Could not reach {self.name}. Check the PC's internet connection.") from None
         try:
             text = json.loads(payload)["choices"][0]["message"]["content"]
         except (ValueError, KeyError, IndexError, TypeError):
-            raise RuntimeError("OpenAI returned an unexpected response.") from None
+            raise RuntimeError(f"{self.name} returned an unexpected response.") from None
         if not isinstance(text, str) or not text.strip():
-            raise RuntimeError("OpenAI returned no answer. Check model access.")
+            raise RuntimeError(f"{self.name} returned no answer. Check model access.")
         return text.strip()
 
     async def _ask(self, images, prompt):

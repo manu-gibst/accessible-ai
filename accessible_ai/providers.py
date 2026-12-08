@@ -1,30 +1,33 @@
 """Which AI answers the next request: automatic Codex/Claude fallback, or one pinned provider."""
 
-CHOICES = ("auto", "codex", "claude", "openai")
+CHOICES = ("auto", "codex", "claude", "openai", "openrouter")
 LABELS = {
     "auto": "Automatic (Codex, then Claude Code)",
     "codex": "Codex",
     "claude": "Claude Code",
     "openai": "OpenAI API",
+    "openrouter": "GPT 6.1 Sol (OpenRouter)",
 }
 
 
 class ProviderSelector:
     """Routes requests to the selected provider. A pinned provider never falls back.
 
-    `answers` is a CodexAnswer, `claude_chat` a ClaudeChat or None, `openai` an OpenAIAnswer.
-    `availability` maps a provider id to a reason it cannot be used, or "" when it can.
+    `answers` is a CodexAnswer, `claude_chat` a ClaudeChat or None, and `apis` maps "openai" and
+    "openrouter" to OpenAIAnswer objects. `availability` maps a provider id to a reason it
+    cannot be used, or "" when it can.
     """
 
-    def __init__(self, answers, claude_chat, openai, availability=None):
-        self.answers, self.claude_chat, self.openai = answers, claude_chat, openai
+    def __init__(self, answers, claude_chat, apis, availability=None):
+        self.answers, self.claude_chat, self.apis = answers, claude_chat, dict(apis)
         self.availability = availability or (lambda: {})
         self.selected = "auto"
 
     def unavailable(self):
         reasons = dict(self.availability())
-        if not self.openai.available:
-            reasons.setdefault("openai", "Set 852_OPENAI_KEY on the PC to use OpenAI.")
+        for name, api in self.apis.items():
+            if not api.available:
+                reasons.setdefault(name, f"Set {api.key_variable} on the PC to use {api.name}.")
         if self.claude_chat is None:
             reasons.setdefault("claude", "Claude Code was not found on the PC.")
         return reasons
@@ -50,14 +53,14 @@ class ProviderSelector:
             "auto": None,
             "codex": lambda picture, text: answers.codex.ask(picture, text, answers.model),
             "claude": answers.claude.ask,
-            "openai": self.openai.ask,
+            **{name: api.ask for name, api in self.apis.items()},
         }[choice]
         return await answers.generate(image, prompt, knowledge, ask=ask)
 
     def chat_provider(self):
         """Backend for gallery chats, or None when the choice has no chat support (Codex)."""
-        if self.selected == "openai":
-            return self.openai
+        if self.selected in self.apis:
+            return self.apis[self.selected]
         if self.selected == "codex":
             return None
         return self.claude_chat
