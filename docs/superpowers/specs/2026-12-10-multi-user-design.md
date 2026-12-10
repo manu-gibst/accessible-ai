@@ -79,9 +79,11 @@ Rules that follow from this:
 3. **Share links stay public by token.** `/share/<token>` searches the workspaces' photo stores for the
    token (a small, in-memory index kept up to date as photos complete). The share page and image do not
    reveal the owner's identity.
-4. **Origin check.** Cookie authentication makes cross-site WebSocket hijacking possible, so the handshake
-   rejects any `Origin` that is not the configured public URL (`--public-url`) with 403. Requests with no
-   `Origin` are accepted only with the master token (scripts), never with a cookie.
+4. **Origin check.** Cookie authentication makes cross-site WebSocket hijacking possible, so a
+   cookie-authenticated handshake must carry an `Origin` equal to the configured public URL
+   (`--public-url`), else 403 (a missing `Origin` is also refused). Master-token connections are not
+   Origin-checked: the token is not sent automatically by browsers, and scripts and the owner's LAN use
+   need to keep working.
 5. **Wearable removal.** The non-phone camera role, the `wearable` stream source, `capture_photo` and the
    `manual_camera_submit` wearable path are deleted. A non-viewer connection must register as a phone or
    it is closed.
@@ -106,8 +108,7 @@ authenticated by the master token; a cookie device can never open one. Messages:
 
 - `admin_list`: people with name, created, last seen, devices (role, created, last seen), answers today,
   answers total, photo count, disk used.
-- `admin_create_user {name}`: returns the one-time invite link (shown once, with a copy button and a
-  QR code).
+- `admin_create_user {name}`: returns the one-time invite link (shown once, with a copy button; no QR code).
 - `admin_new_invite {user_id}`: a fresh invite for an existing person (for a replaced phone).
 - `admin_revoke_device {device_id}`, `admin_revoke_user {user_id}`, `admin_delete_user {user_id}`.
 
@@ -190,3 +191,9 @@ documented in the deploy README.
 
 Per-person usage caps, per-person WhatsApp, backups of `/var/lib/accessible-ai`, and an account-recovery
 flow beyond the owner issuing a new invite.
+
+## Amendments made while planning
+
+- Origin check applies to cookie connections only (see Server structure rule 4).
+- No QR code on the admin page.
+- Without `--hosted` the PC app keeps its single-user mode (no accounts); all multi-user behaviour is active only in hosted mode, which now also requires `--public-url`.
