@@ -1,17 +1,24 @@
 import asyncio
 from contextlib import suppress
+from dataclasses import dataclass
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
+import json
 from html import escape
 import hmac
 import logging
 from pathlib import Path
+import re
 import secrets
+import shutil
 from urllib.parse import parse_qs, urlsplit
 
 from websockets.asyncio.server import serve
 from websockets.http11 import Response
 from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosed
 
+from .accounts import INVITE_TTL, OWNER_ID, AccountError
 from .pipeline import DEFAULT_PROMPT
 from .images import MAX_IMAGE_BYTES, MAX_PIXELS, StagedPhoto, normalize_image, preview_jpeg  # noqa: F401 (re-exported)
 from .knowledge import KnowledgeBase
@@ -19,14 +26,54 @@ from .workspace import BUSY, MAX_LIVE_CHECKS, PAGE_CHECK_TIMEOUT, Workspace  # n
 
 
 MAX_AI_REQUESTS = 4
+COOKIE = "__Host-aai"
+COOKIE_MAX_AGE = 15552000
+USER_ID_PATTERN = re.compile(r"[0-9a-f]{12}")
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Identity:
+    user_id: str
+    device_id: str | None  # None for the master token
+    role: str  # "viewer" | "camera" | "any" (master token) | "admin"
+    admin: bool = False
+
+
+def cookie_value(header, name):
+    """One cookie's value from a Cookie header, or "" when absent or malformed."""
+    try:
+        jar = SimpleCookie()
+        jar.load(header)
+        morsel = jar.get(name)
+        return morsel.value if morsel is not None else ""
+    except (CookieError, ValueError):
+        return ""
+
+
+def folder_stats(path):
+    """(photo count, total bytes) of one person's folder. Thumbnails are not counted as photos."""
+    count = total = 0
+    try:
+        for file in Path(path).rglob("*"):
+            try:
+                if not file.is_file():
+                    continue
+                total += file.stat().st_size
+            except OSError:
+                continue
+            if file.name.endswith(".jpg") and not file.name.endswith(".thumb.jpg"):
+                count += 1
+    except OSError:
+        pass
+    return count, total
 
 
 class Application:
     def __init__(self, state, provider, capture=None, prompt=DEFAULT_PROMPT, token="",
                  knowledge=None, photos=None, whatsapp=None,
                  share_origin=None, page_checker=None, live_checker=None, chat_provider=None, selector=None,
-                 accounts=None, workspace_factory=None, public_url=None):
+                 accounts=None, workspace_factory=None, public_url=None, data_dir=None):
         self.provider = provider
         self.chat_provider = chat_provider  # ClaudeChat: gallery chats become Claude Code sessions
         self.selector = selector  # ProviderSelector: the live AI provider choice, or None
@@ -39,6 +86,10 @@ class Application:
         self.accounts = accounts  # AccountStore, or None in legacy single-user mode
         self.workspace_factory = workspace_factory  # user_id -> Workspace (hosted mode)
         self.public_url = public_url
+        parts = urlsplit(public_url) if public_url else None
+        self.public_origin = f"{parts.scheme}://{parts.netloc}" if parts and parts.netloc else ""
+        self.data_dir = Path(data_dir) if data_dir else None  # holds users/<id>/ (hosted mode)
+        self.device_sockets = {}  # device id -> live sockets, closed when access is removed
         self.ai_running = 0  # global AI requests in flight
         self.live_running = 0  # global live page checks in flight
         self.owner = Workspace(self, "owner", state, photos,
@@ -80,13 +131,56 @@ class Application:
 
     async def connection(self, websocket):
         connection_id = secrets.token_hex(3)
+        join = getattr(websocket, "aai_join", None)
+        if join is not None:
+            await websocket.send(json.dumps({"type": "joined", "role": join[1].role}))
+            await websocket.close(1000)
+            return
+        identity = getattr(websocket, "aai_identity", None)
+        if identity is None:  # connection() served without http_request (some tests)
+            identity = Identity(OWNER_ID, None, "any")
+        if identity.admin:
+            await self.admin_connection(websocket)
+            return
         is_viewer = (parse_qs(urlsplit(websocket.request.path).query).get("preview") or []) == ["1"]
-        workspace = self.owner  # Task 4: chosen from the handshake identity
+        try:
+            workspace = self.workspace(identity.user_id)
+        except KeyError:
+            await websocket.close(1008, "Access was removed.")
+            return
         self.connection_ids[websocket] = connection_id
+        if identity.device_id is not None:
+            self.device_sockets.setdefault(identity.device_id, set()).add(websocket)
         try:
             await workspace.connection(websocket, connection_id, is_viewer)
         finally:
             self.connection_ids.pop(websocket, None)
+            if identity.device_id is not None:
+                sockets = self.device_sockets.get(identity.device_id)
+                if sockets is not None:
+                    sockets.discard(websocket)
+                    if not sockets:
+                        self.device_sockets.pop(identity.device_id, None)
+
+    async def close_device(self, device_id):
+        for socket in list(self.device_sockets.get(device_id, ())):
+            with suppress(Exception):
+                await socket.close(1008, "Access was removed.")
+
+    def new_pairing(self, user_id):
+        """A one-time code that makes a camera phone for this person."""
+        if self.accounts is None:
+            raise ValueError("Pairing needs the hosted server.")
+        return self.accounts.new_pairing(user_id)  # AccountError is a ValueError
+
+    def record_answer(self, user_id):
+        """Count one finished request. Logs the id only, never content."""
+        LOGGER.info("answer user=%s", user_id)
+        if self.accounts is not None:
+            try:
+                self.accounts.record_answer(user_id)
+            except Exception:
+                LOGGER.warning("Could not record usage")
 
     async def publish(self):
         while True:
@@ -104,18 +198,155 @@ class Application:
             provided = (query.get("token") or [""])[0]
         return hmac.compare_digest(provided, self.token)
 
+    def identify(self, request):
+        """The caller's Identity, or an HTTPStatus for the error response."""
+        query = parse_qs(urlsplit(request.path).query)
+        if self.accounts is None:  # legacy single-user mode
+            return Identity(OWNER_ID, None, "any") if self.is_authorized(request) \
+                else HTTPStatus.UNAUTHORIZED
+        wants_admin = (query.get("admin") or [""])[0] == "1"
+        if self.token and self.is_authorized(request):  # master token
+            if wants_admin:
+                return Identity(OWNER_ID, None, "admin", admin=True)
+            return Identity(OWNER_ID, None, "any")
+        secret = cookie_value(request.headers.get("Cookie", ""), COOKIE)
+        device = self.accounts.authenticate(secret) if secret else None
+        if device is None:
+            return HTTPStatus.UNAUTHORIZED
+        origin = request.headers.get("Origin", "")
+        if not self.public_origin or origin != self.public_origin:
+            return HTTPStatus.FORBIDDEN
+        is_viewer = (query.get("preview") or [""])[0] == "1"
+        if wants_admin or (device.role == "viewer") != is_viewer:
+            return HTTPStatus.FORBIDDEN
+        return Identity(device.user_id, device.id, device.role)
+
+    def http_response(self, connection, request, response):
+        join = getattr(connection, "aai_join", None)
+        if join is not None and response.status_code == 101:
+            response.headers["Set-Cookie"] = (
+                f"{COOKIE}={join[0]}; Max-Age={COOKIE_MAX_AGE}; Path=/; Secure; HttpOnly; SameSite=Strict")
+
+    def find_share(self, token):
+        """The PhotoStore that owns this share token, or None. The token is the credential."""
+        user_ids = [OWNER_ID] if self.accounts is None else self.accounts.user_ids()
+        for user_id in user_ids:
+            try:
+                workspace = self.workspace(user_id)
+            except KeyError:
+                continue
+            if workspace.photos is None:
+                continue
+            try:
+                workspace.photos.shared(token)
+                return workspace.photos
+            except ValueError:
+                continue
+        return None
+
+    def workspace_dir(self, user_id):
+        if self.data_dir is None or not USER_ID_PATTERN.fullmatch(user_id):
+            return None
+        return self.data_dir / "users" / user_id
+
+    async def send_admin_users(self, websocket):
+        users = self.accounts.list_users()
+        for user in users:
+            folder = self.data_dir / "users" / user["id"] if self.data_dir else None
+            user["photos"], user["bytes"] = await asyncio.to_thread(folder_stats, folder) \
+                if folder else (0, 0)
+        await websocket.send(json.dumps({"type": "admin_users", "users": users}))
+
+    async def admin_connection(self, websocket):
+        LOGGER.info("admin connection opened")
+        try:
+            async for raw in websocket:
+                try:
+                    message = json.loads(raw)
+                    if not isinstance(message, dict):
+                        raise ValueError("Expected an admin message.")
+                    await self.admin_message(websocket, message)
+                except (ValueError, TypeError) as error:  # AccountError is a ValueError
+                    await websocket.send(json.dumps({"type": "error", "message": str(error)}))
+        except ConnectionClosed:
+            pass
+        finally:
+            LOGGER.info("admin connection closed")
+
+    async def admin_message(self, websocket, message):
+        kind = message.get("type")
+        user_id = message.get("user_id")
+        if kind == "admin_list":
+            pass
+        elif kind == "admin_create_user":
+            person = await asyncio.to_thread(self.accounts.create_user, message.get("name"))
+            await self.send_invite(websocket, person["id"], person["name"])
+        elif kind == "admin_new_invite":
+            if not isinstance(user_id, str):
+                raise ValueError("Choose a person.")
+            known = {user["id"]: user["name"] for user in self.accounts.list_users()}
+            if user_id not in known:
+                raise ValueError("That person does not exist.")
+            await self.send_invite(websocket, user_id, known[user_id])
+        elif kind == "admin_revoke_device":
+            device_id = message.get("device_id")
+            if not isinstance(device_id, str) or not self.accounts.revoke_device(device_id):
+                raise ValueError("That phone does not exist or was already removed.")
+            await self.close_device(device_id)
+        elif kind == "admin_revoke_user":
+            if not isinstance(user_id, str):
+                raise ValueError("Choose a person.")
+            device_ids = self.accounts.device_ids(user_id)
+            self.accounts.revoke_user(user_id)
+            for device_id in device_ids:
+                await self.close_device(device_id)
+        elif kind == "admin_delete_user":
+            if not isinstance(user_id, str):
+                raise ValueError("Choose a person.")
+            device_ids = self.accounts.device_ids(user_id)
+            self.accounts.delete_user(user_id)
+            for device_id in device_ids:
+                await self.close_device(device_id)
+            workspace = self.workspaces.pop(user_id, None)
+            if workspace is not None:
+                await workspace.close()
+            folder = self.workspace_dir(user_id)
+            if folder is not None:
+                await asyncio.to_thread(shutil.rmtree, folder, True)
+        else:
+            raise ValueError("Unknown admin message.")
+        await self.send_admin_users(websocket)
+
+    async def send_invite(self, websocket, user_id, name):
+        code = self.accounts.new_invite(user_id)
+        await websocket.send(json.dumps({
+            "type": "admin_invite", "user_id": user_id, "name": name,
+            "path": f"/join/{code}", "expires_in": INVITE_TTL,
+        }))
+
     def http_request(self, connection, request):
         path = urlsplit(request.path).path
         if path == "/ws" and request.headers.get("Upgrade", "").lower() == "websocket":
-            if not self.is_authorized(request):
-                return connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
+            code = (parse_qs(urlsplit(request.path).query).get("join") or [""])[0]
+            if code and self.accounts is not None:
+                try:
+                    connection.aai_join = self.accounts.redeem(code)
+                except AccountError:
+                    return connection.respond(
+                        HTTPStatus.GONE, "This link has expired or was already used.\n")
+                return None
+            identity = self.identify(request)
+            if isinstance(identity, HTTPStatus):
+                return connection.respond(
+                    identity, "Unauthorized\n" if identity == HTTPStatus.UNAUTHORIZED else "Forbidden\n")
+            connection.aai_identity = identity
             return None
         if path.startswith("/share/"):
-            photos = self.owner.photos  # Task 4: search every workspace
-            if photos is None:
-                return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
             parts = path.strip("/").split("/")
             if len(parts) not in {2, 3} or (len(parts) == 3 and parts[2] != "image"):
+                return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
+            photos = self.find_share(parts[1])
+            if photos is None:
                 return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
             try:
                 item = photos.shared(parts[1])
@@ -161,6 +392,13 @@ class Application:
         elif path == "/phone-camera.html":
             file = web_root / "phone-camera.html"
             content_type = "text/html; charset=utf-8"
+        elif path == "/admin":
+            file = web_root / "admin.html"
+            content_type = "text/html; charset=utf-8"
+        elif re.fullmatch(r"/(join|pair)/[^/]+", path):
+            # Only shows a button: opening the page never uses the code up.
+            file = web_root / "join.html"
+            content_type = "text/html; charset=utf-8"
         elif path.startswith("/_next/"):
             # Static files built from web-ui/ (see web-ui/package.json).
             file = (web_root / path.lstrip("/")).resolve()
@@ -197,6 +435,7 @@ class Application:
         publisher = asyncio.create_task(self.publish())
         try:
             async with serve(self.connection, host, port, process_request=self.http_request,
+                             process_response=self.http_response,
                              max_size=14 * 1024 * 1024, max_queue=2, compression=None,
                              ssl=ssl, open_timeout=10, close_timeout=3):
                 await asyncio.Future()

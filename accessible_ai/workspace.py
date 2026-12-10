@@ -11,6 +11,7 @@ from PIL import Image, UnidentifiedImageError
 from io import BytesIO
 from websockets.exceptions import ConnectionClosed
 
+from .accounts import PAIRING_TTL
 from .answer_text import typing_text
 from .claude import CHAT_INSTRUCTION
 from .images import MAX_IMAGE_BYTES, StagedPhoto, normalize_image, preview_jpeg
@@ -109,15 +110,18 @@ class Workspace:
             else:
                 answer = await self.app.provider.generate(image, prompt)
             self.state.ready(typing_text(answer), formatted=answer)
+            self.app.record_answer(self.user_id)
             if notify_whatsapp:
                 self.schedule_whatsapp(answer, image)
         except TimeoutError:
             self.state.fail("AI request timed out. Try again or increase --timeout.")
+            self.app.record_answer(self.user_id)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             LOGGER.warning("Image request failed: %s", error)
             self.state.fail(str(error))
+            self.app.record_answer(self.user_id)
         finally:
             self.app.release_ai_slot()
 
@@ -209,6 +213,14 @@ class Workspace:
                             raise ValueError("Only the app page can check camera presence.")
                         await websocket.send(json.dumps({
                             "type": "camera_presence", "phone_connected": bool(self.phones),
+                        }))
+                        continue
+                    if kind == "pairing_request":
+                        if not is_viewer:
+                            raise ValueError("Only the app page can pair a camera phone.")
+                        code = self.app.new_pairing(self.user_id)
+                        await websocket.send(json.dumps({
+                            "type": "pairing_link", "path": f"/pair/{code}", "expires_in": PAIRING_TTL,
                         }))
                         continue
                     if kind == "camera_register":
