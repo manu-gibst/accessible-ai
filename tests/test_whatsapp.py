@@ -170,3 +170,35 @@ class WhatsAppDeliveryTests(unittest.IsolatedAsyncioTestCase):
                              photos.get(item["id"])["share_token"])
             self.assertNotIn("Gallery answer", answer)
             self.assertTrue(photo.startswith(b"\xff\xd8\xff"))
+
+
+from unittest.mock import patch
+
+from accessible_ai.whatsapp import AUTH_VARIABLE
+
+
+class FakeProcess:
+    returncode = 0
+
+    async def communicate(self, payload):
+        return b'{"sent":true}', b""
+
+
+class WhatsAppAuthFolderTests(unittest.IsolatedAsyncioTestCase):
+    async def send_with(self, auth_dir):
+        with tempfile.TemporaryDirectory() as folder:
+            skill = Path(folder) / "link.cjs"
+            skill.write_text("// anchor", encoding="utf-8")
+            delivery = WhatsAppDelivery(Path(folder) / "recipients.json", skill_script=skill,
+                                        auth_dir=auth_dir)
+            with patch("asyncio.create_subprocess_exec", return_value=FakeProcess()) as started:
+                await delivery._send("+15551234567", "answer", b"\xff\xd8photo")
+            return started.call_args.kwargs["env"]
+
+    async def test_auth_folder_is_passed_to_the_sender(self):
+        env = await self.send_with(Path("/var/lib/accessible-ai/whatsapp-auth"))
+        self.assertEqual(Path(env[AUTH_VARIABLE]), Path("/var/lib/accessible-ai/whatsapp-auth"))
+        self.assertIn("PATH", env)  # the rest of the environment is kept
+
+    async def test_without_auth_folder_the_environment_is_inherited(self):
+        self.assertIsNone(await self.send_with(None))

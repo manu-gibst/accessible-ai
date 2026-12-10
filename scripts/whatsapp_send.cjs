@@ -26,7 +26,9 @@ async function main() {
       !payload.photo.startsWith('/9j/') || payload.photo.length > 16_000_000)))
     throw Error('Invalid delivery payload');
 
-  const dataPath = path.join(os.homedir(), '.config', 'hall17-whatsapp');
+  // The hosted app keeps its own session under its data folder; the PC keeps the skill's.
+  const dataPath = process.env.ACCESSIBLE_AI_WHATSAPP_AUTH ||
+    path.join(os.homedir(), '.config', 'hall17-whatsapp');
   const client = new Client({
     authStrategy: new LocalAuth({ dataPath }),
     puppeteer: { headless: true, args: ['--no-sandbox'] },
