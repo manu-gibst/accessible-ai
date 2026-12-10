@@ -1,6 +1,7 @@
 """Which AI answers the next request: automatic Codex/Claude fallback, or one pinned provider."""
 
 CHOICES = ("auto", "codex", "claude", "openrouter")
+HOSTED_CHOICES = ("openrouter",)  # The server has no Codex or Claude Code CLI.
 LABELS = {
     "auto": "Automatic (Codex, then Claude Code)",
     "codex": "Codex",
@@ -13,13 +14,18 @@ class ProviderSelector:
 
     `answers` is a CodexAnswer, `claude_chat` a ClaudeChat or None, and `apis` maps "openrouter"
     to an OpenAIAnswer (the OpenRouter client). `availability` maps a provider id to a reason it
-    cannot be used, or "" when it can.
+    cannot be used, or "" when it can. `choices` are the provider ids offered (all by default;
+    HOSTED_CHOICES on the server) and `default` is the one selected at start; it must be offered.
     """
 
-    def __init__(self, answers, claude_chat, apis, availability=None):
+    def __init__(self, answers, claude_chat, apis, availability=None, choices=CHOICES,
+                 default="auto"):
+        if default not in choices:
+            raise ValueError("The default provider must be one of the offered choices.")
         self.answers, self.claude_chat, self.apis = answers, claude_chat, dict(apis)
         self.availability = availability or (lambda: {})
-        self.selected = "auto"
+        self.choices = tuple(choices)
+        self.selected = default
 
     def unavailable(self):
         reasons = dict(self.availability())
@@ -36,11 +42,11 @@ class ProviderSelector:
             return f"{self.apis[name].name} ({self.apis[name].model})" if name in self.apis else LABELS[name]
 
         providers = [{"id": name, "label": label(name), "available": name not in reasons,
-                      "reason": reasons.get(name, "")} for name in CHOICES]
+                      "reason": reasons.get(name, "")} for name in self.choices]
         return {"type": "provider_config", "selected": self.selected, "providers": providers}
 
     def select(self, choice):
-        if choice not in CHOICES:
+        if choice not in self.choices:
             raise ValueError("Unknown AI provider.")
         reason = self.unavailable().get(choice)
         if reason:
@@ -50,12 +56,14 @@ class ProviderSelector:
 
     async def generate(self, image, prompt, knowledge=None):
         answers, choice = self.answers, self.selected
-        ask = {
-            "auto": None,
-            "codex": lambda picture, text: answers.codex.ask(picture, text, answers.model),
-            "claude": answers.claude.ask,
-            **{name: api.ask for name, api in self.apis.items()},
-        }[choice]
+        if choice in self.apis:
+            ask = self.apis[choice].ask
+        elif choice == "codex":
+            ask = lambda picture, text: answers.codex.ask(picture, text, answers.model)
+        elif choice == "claude":
+            ask = answers.claude.ask
+        else:
+            ask = None  # auto: Codex, then Claude Code
         return await answers.generate(image, prompt, knowledge, ask=ask)
 
     def chat_provider(self):

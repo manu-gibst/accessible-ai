@@ -10,7 +10,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 from accessible_ai.openai_api import KEY_VARIABLE, OPENROUTER_KEY_VARIABLE, OpenAIAnswer
-from accessible_ai.providers import ProviderSelector
+from accessible_ai.providers import HOSTED_CHOICES, ProviderSelector
 from accessible_ai.pipeline import CodexAnswer
 from accessible_ai.server import Application
 from accessible_ai.state import ResponseState
@@ -181,6 +181,50 @@ class ServerMessageTests(unittest.IsolatedAsyncioTestCase):
         finally:
             server.close()
             await server.wait_closed()
+
+
+class HostedSelectorTests(unittest.IsolatedAsyncioTestCase):
+    def make(self):
+        api = Mock()
+        api.name, api.model, api.available = "OpenRouter", "test/model", True
+        api.key_variable = "OPENROUTER_API_KEY"
+        api.ask = AsyncMock(return_value="api answer")
+        answers = Mock()
+
+        async def generate(image, prompt, knowledge=None, ask=None):
+            return await ask(image, prompt)
+
+        answers.generate = AsyncMock(side_effect=generate)
+        selector = ProviderSelector(answers, None, {"openrouter": api},
+                                    choices=HOSTED_CHOICES, default="openrouter")
+        return selector, api
+
+    def test_only_openrouter_is_offered_and_selected(self):
+        selector, _ = self.make()
+        status = selector.status()
+        self.assertEqual(status["selected"], "openrouter")
+        self.assertEqual([item["id"] for item in status["providers"]], ["openrouter"])
+        self.assertTrue(status["providers"][0]["available"])
+
+    def test_other_providers_are_refused(self):
+        selector, _ = self.make()
+        for choice in ("auto", "codex", "claude"):
+            with self.subTest(choice=choice):
+                with self.assertRaisesRegex(ValueError, "Unknown AI provider"):
+                    selector.select(choice)
+
+    async def test_requests_go_to_openrouter(self):
+        selector, api = self.make()
+        self.assertEqual(await selector.generate(b"image", "prompt"), "api answer")
+        api.ask.assert_awaited_once_with(b"image", "prompt")
+
+    def test_chats_use_openrouter(self):
+        selector, api = self.make()
+        self.assertIs(selector.chat_provider(), api)
+
+    def test_default_must_be_offered(self):
+        with self.assertRaises(ValueError):
+            ProviderSelector(Mock(), None, {}, choices=("openrouter",), default="auto")
 
 
 if __name__ == "__main__":
