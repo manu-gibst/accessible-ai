@@ -160,7 +160,8 @@ def build_app(options):
                        chat_provider=chat_provider, selector=selector,
                        accounts=accounts,
                        public_url=options.public_url if accounts is not None else None,
-                       workspace_factory=workspace_factory if accounts is not None else None)
+                       workspace_factory=workspace_factory if accounts is not None else None,
+                       data_dir=options.data_dir if accounts is not None else None)
     holder.append(app)  # the factory needs the Application, which is built after it
     return app
 

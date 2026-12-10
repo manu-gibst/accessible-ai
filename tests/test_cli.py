@@ -141,6 +141,12 @@ class HostedAccountsTests(unittest.TestCase):
             self.assertEqual(app.public_url, URL)
             app.accounts.close()
 
+    def test_hosted_app_knows_the_data_dir_for_admin_stats_and_deletes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = self.hosted(folder)
+            self.assertEqual(Path(app.data_dir), Path(folder))
+            app.accounts.close()
+
     def test_workspace_factory_builds_per_person_folders_and_rejects_bad_ids(self):
         with tempfile.TemporaryDirectory() as folder:
             app = self.hosted(folder)
