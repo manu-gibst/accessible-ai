@@ -86,11 +86,11 @@ def access_token():
 
 
 def validate_public_url(value):
-    message = "--public-url must be an HTTPS origin with a valid hostname and port, without credentials, a path, a query, or a fragment"
+    message = "--public-url must be an HTTPS origin (plain http only for 127.0.0.1, ::1 or localhost) with a valid hostname and port, without credentials, a path, a query, or a fragment"
     try:
         parsed = urlsplit(value)
         hostname, port = parsed.hostname, parsed.port
-        invalid = parsed.scheme != "https" or not hostname or any(character.isspace() for character in hostname) or "\\" in hostname or parsed.netloc.endswith(":") or port == 0 or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment or parsed.path not in {"", "/"}
+        invalid = (parsed.scheme != "https" and not (parsed.scheme == "http" and hostname in LOOPBACK_HOSTS)) or not hostname or any(character.isspace() for character in hostname) or "\\" in hostname or parsed.netloc.endswith(":") or port == 0 or parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment or parsed.path not in {"", "/"}
     except ValueError:
         raise ValueError(message) from None
     if invalid:

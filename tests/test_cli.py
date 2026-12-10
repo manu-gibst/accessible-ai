@@ -9,6 +9,10 @@ class PublicUrlTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(validate_public_url(value), value.rstrip("/"))
 
+    def test_plain_http_is_for_loopback_only(self):
+        self.assertEqual(validate_public_url("http://127.0.0.1:8123/"), "http://127.0.0.1:8123")
+        self.assertEqual(validate_public_url("http://localhost"), "http://localhost")
+
     def test_invalid_hosts_ports_and_non_origins(self):
         for value in ("https://:443", "https://example.com:abc", "https://example.com:70000", "https://example.com:0", "https://example.com:", "https://bad host.com", "https://[bad", "https://user:pass@example.com", "https://example.com/path", "https://example.com?query=1", "https://example.com#token=secret", "http://example.com"):
             with self.subTest(value=value):
