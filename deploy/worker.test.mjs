@@ -58,22 +58,53 @@ test('websocket route accepts the fixed Contabo relay origin', async () => {
   }
 });
 
-test('websocket route proxies the upgrade without buffering or forwarding cookies', async () => {
+test('websocket route forwards the cookie and the Origin to the app', async () => {
   const upgrade = { status: 101, webSocket: {} };
   const upstream = mock.method(globalThis, 'fetch', async (url, options) => {
     assert.equal(String(url), 'https://desktop-test.trycloudflare.com/ws?token=test-token');
     assert.equal(options.headers.get('Upgrade'), 'websocket');
-    assert.equal(options.headers.get('Cookie'), null);
+    assert.equal(options.headers.get('Cookie'), 'aai_device=abc');
+    assert.equal(options.headers.get('Origin'), 'https://manu.wiphk.com');
     assert.equal(options.headers.get('Host'), 'desktop-test.trycloudflare.com');
     return upgrade;
   });
   try {
-    const response = await worker.fetch(new Request('https://manu.wiphk.com/ws?token=test-token', { headers: { Upgrade: 'websocket', Cookie: 'private=1' } }), { DESKTOP_ORIGIN: 'https://desktop-test.trycloudflare.com' });
+    const response = await worker.fetch(new Request('https://manu.wiphk.com/ws?token=test-token', { headers: { Upgrade: 'websocket', Cookie: 'aai_device=abc', Origin: 'https://manu.wiphk.com' } }), { DESKTOP_ORIGIN: 'https://desktop-test.trycloudflare.com' });
     assert.equal(response, upgrade);
     assert.equal(upstream.mock.calls.length, 1);
   } finally {
     upstream.mock.restore();
   }
+});
+
+test('the app Set-Cookie on the 101 reaches the browser untouched', async () => {
+  const upgrade = { status: 101, webSocket: {}, headers: new Headers({ 'Set-Cookie': 'aai_device=new; HttpOnly; Secure' }) };
+  const upstream = mock.method(globalThis, 'fetch', async () => upgrade);
+  try {
+    const response = await worker.fetch(new Request('https://manu.wiphk.com/ws', { headers: { Upgrade: 'websocket' } }), { DESKTOP_ORIGIN: 'https://manu-relay.wiphk.com' });
+    assert.equal(response, upgrade);
+    assert.equal(response.headers.get('Set-Cookie'), 'aai_device=new; HttpOnly; Secure');
+  } finally { upstream.mock.restore(); }
+});
+
+test('join, pairing and admin routes serve their static pages with security headers', async () => {
+  const requested = [];
+  const env = { ASSETS: { fetch: async request => {
+    const path = new URL(request.url).pathname;
+    requested.push(path);
+    return new Response(`page:${path}`, { headers: { 'Content-Type': 'text/html' } });
+  } } };
+  const cases = [['/join/abc', '/join.html'], ['/pair/abc', '/join.html'], ['/admin', '/admin.html']];
+  for (const [path, asset] of cases) {
+    const response = await worker.fetch(new Request(`https://manu.wiphk.com${path}`), env);
+    assert.equal(response.status, 200);
+    assert.equal(await response.text(), `page:${asset}`);
+    assert.equal(response.headers.get('Cache-Control'), 'no-store');
+    assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+    assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+  }
+  assert.deepEqual(requested, ['/join.html', '/join.html', '/admin.html']);
 });
 
 test('cloud fallback requires its secrets and the shared access token', async () => {

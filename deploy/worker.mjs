@@ -57,7 +57,6 @@ export default {
       upstream.pathname = '/ws';
       const headers = new Headers(request.headers);
       headers.set('Host', upstream.host);
-      headers.delete('Cookie');
       try {
         const response = await fetch(upstream, { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(5000) });
         if ([502, 503, 504].includes(response.status)) return desktopOnly ? offline() : fallback();
@@ -66,7 +65,10 @@ export default {
         return desktopOnly ? offline() : fallback();
       }
     }
-    const response = await env.ASSETS.fetch(request);
+    let assetRequest = request;
+    if (/^\/(?:join|pair)\/[^/]+$/.test(url.pathname)) assetRequest = new Request(new URL('/join.html', request.url), request);
+    else if (url.pathname === '/admin') assetRequest = new Request(new URL('/admin.html', request.url), request);
+    const response = await env.ASSETS.fetch(assetRequest);
     const headers = new Headers(response.headers);
     headers.set('Cache-Control', 'no-store');
     headers.set('Referrer-Policy', 'no-referrer');
