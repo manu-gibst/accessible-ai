@@ -27,7 +27,7 @@ The PC is no longer needed for answers: OpenRouter is an HTTP API, desktop typin
 
 - Codex and Claude Code on the server. The hosted app is OpenRouter-only.
 - Desktop typing, screen capture and the corner hooks on the server. The PC code stays in the repo for local use.
-- Changes to the Cloudflare Worker, DNS, TLS or the XIAO firmware.
+- Changes to the Cloudflare Worker's code or settings, DNS, TLS or the XIAO firmware. (The Worker is redeployed once, unchanged, to publish the rebuilt pages.)
 - Docker, a separate upload channel, or cloud-only (Worker) hosting.
 
 ## Architecture
@@ -88,10 +88,12 @@ The server keeps at most 2048 pixels on the long side (`normalize_image`), so la
 
 Expected effect: a 3 to 5 MB phone photo becomes about 0.5 to 1 MB.
 
+The public pages on `manu.wiphk.com` are static assets of the Cloudflare Worker (`deploy/wrangler.jsonc`, `assets.directory = ../accessible_ai/web`), not files served by the app. The resize reaches the phones only after the Worker is redeployed with the rebuilt pages. That deploy keeps `DESKTOP_ORIGIN=https://manu-relay.wiphk.com` and changes nothing else.
+
 ### 4. Timestamped connection logs
 
 - Logging uses a format with ISO timestamps (`%(asctime)s %(levelname)s %(name)s: %(message)s`), set up once at startup.
-- On every WebSocket open: the role (`viewer`, `phone`, `wearable/camera`), a short random connection id, and the client address as forwarded by Nginx.
+- On every WebSocket open: the role (`viewer` or `camera`; a camera that registers as the phone camera is logged again as `phone`) and a short random connection id. Client addresses are not logged: behind the Worker and Nginx they are all the same loopback address.
 - On every close: the same id and role, how long it was open, the close code, and whether the server or the client closed it. The two existing places where the server closes a client (`send_status` timeouts, and errors) also log their reason.
 - Failed handshakes log one line instead of a full traceback.
 - Never logged: image bytes, answer text, prompts, tokens, WhatsApp numbers.
