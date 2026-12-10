@@ -121,7 +121,6 @@ def build_app(options):
             {name: reason for name, reason in (("codex", missing(find_codex)),) if reason})
     return Application(ResponseState(), selector, prompt=options.prompt, token=options.token,
                        knowledge=knowledge,
-                       manual_camera_submit=options.manual_camera_submit,
                        whatsapp=None if options.demo else
                        WhatsAppDelivery(paths.recipients, auth_dir=paths.whatsapp_auth),
                        share_origin=options.public_url,
@@ -190,9 +189,7 @@ def build_parser():
     parser.add_argument("--prompt", default=DEFAULT_PROMPT)
     parser.add_argument("--prompt-file", type=Path, help="UTF-8 instructions for both input sources")
     parser.add_argument("--knowledge-file", type=Path, help="Local extracted-document store")
-    parser.add_argument("--photo-dir", type=Path, help="Directory for captured wearable photos")
-    parser.add_argument("--manual-camera-submit", action="store_true",
-                        help="Stage wearable photos until the app page submits them")
+    parser.add_argument("--photo-dir", type=Path, help="Directory for captured photos")
     parser.add_argument("--no-desktop", action="store_true", help="Serve phone uploads without keyboard hooks or screenshots")
     parser.add_argument("--demo", action="store_true", help="Use a fixed answer without calling Codex")
     parser.add_argument("--cert", help="TLS certificate PEM file")

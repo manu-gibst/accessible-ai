@@ -15,7 +15,7 @@ This Windows application turns a deliberate screen capture or phone upload into 
 - `accessible_ai/state.py`: generation and typing state machine.
 - `accessible_ai/desktop.py`, `typing_worker.py`, `clipboard.py`, `indicator.py`: Windows hooks, output pacing, paste, and progress dot.
 - `web-ui/`: the ClearLens AI phone interface (Next.js + Tailwind, static export). `lib/backend.ts` is the only code that talks to `/ws`; `lib/chats.ts` turns gallery photos into chats. Run `npm ci && npm run build` inside `web-ui/` to rebuild; it copies the export into `accessible_ai/web/` (`index.html`, `_next/`). Commit the rebuilt output so the Python app runs without Node. Never edit those generated files by hand.
-- `accessible_ai/page_check.py`, `page_detect.py`, `page_geometry.py`: page-framing check for staged photos (OpenCV). `server.py` sends its result as a `page_check` message after the preview; the classic page draws it as an overlay. Live preview frames (wearable, phone, and the browser camera via `page_probe`) are checked too: `page_live` messages carry the four corners, or `null`, and `web-ui/components/CameraPreviewView.tsx` draws the green outline (`PageOutline.tsx`). Advisory only; never blocks Snap or submission. Benchmark with `scripts/page_bench.py` on labeled photos kept in git-ignored `.runtime/quality-bench/`.
+- `accessible_ai/page_check.py`, `page_detect.py`, `page_geometry.py`: page-framing check for staged photos (OpenCV). `server.py` sends its result as a `page_check` message after the preview; the classic page draws it as an overlay. Live preview frames (phone, and the browser camera via `page_probe`) are checked too: `page_live` messages carry the four corners, or `null`, and `web-ui/components/CameraPreviewView.tsx` draws the green outline (`PageOutline.tsx`). Advisory only; never blocks Snap or submission. Benchmark with `scripts/page_bench.py` on labeled photos kept in git-ignored `.runtime/quality-bench/`.
 - `accessible_ai/web/classic.html`: the original single-file phone page, served at `/classic` as a fallback and covered by `tests/e2e_browser.py`. `phone-camera.html` is the second-phone camera page.
 - Design parts the backend cannot do yet are marked `UNIMPLEMENTED(<feature-id>)` in code and show an "Unimplemented" badge. Find them with `grep -rn "UNIMPLEMENTED" web-ui`.
 - `scripts/host_cloudflare.py`, `scripts/processes.py`, `deploy/`: optional public hosting and Worker proxy.
@@ -24,17 +24,9 @@ This Windows application turns a deliberate screen capture or phone upload into 
 - `deploy/contabo/`: systemd service and timer files, `env.example`, `install.sh`, `whatsapp/` (the server's own WhatsApp package and QR link script). Keep these files LF (`.gitattributes`).
 - `tests/`: unit, browser, proxy, hosted, and native Windows tests.
 
-## Wearable camera hardware
+## Camera
 
-A Seeed XIAO ESP32-S3 Sense wearable acts as another `/ws` client: on a button press it sends `{"type":"image","data":"<base64 JPEG>","prompt":""}`. The server stages that photo in memory for the browser's **Submit photo** button; only submission starts AI generation. The XIAO buzzes on the resulting status updates. It connects over plain `ws://` on a trusted LAN or `wss://` with `ACCESSIBLE_AI_TOKEN` when hosted. `wearable-camera-report.html` has the parts list, schematic and build stages.
-
-Project skills in `.claude/skills/` (load the relevant one before hardware or firmware work):
-
-- `wearable-camera-resources`: start here. Wiring, the firmware contract with this app, verified camera pins and settings, Wi-Fi failure reasons, power figures, and evaluations of external ESP32/electronics repos and tools.
-- `esp32-firmware-engineer`: ESP-IDF firmware engineering; for Arduino work, use its `references/` as checklists (power, USB console, panic triage). Third-party with no license, so it is gitignored and may be missing on other machines; reinstall with `npx skills add adamlipecz/esp32-firmware-engineer-skill --skill esp32-firmware-engineer`. Never commit it.
-- `esp32-debugging`: ESP32 crash, memory and peripheral triage (MIT, from laurigates/mcu-tinkering-lab). Its `just` commands belong to its source repo; use the Arduino IDE or `arduino-cli` instead.
-
-Firmware targets the Arduino IDE on Windows. Never commit Wi-Fi passwords or other device credentials.
+The phone is the only camera. A camera phone (`accessible_ai/web/phone-camera.html`) connects to `/ws`, sends `{"type":"camera_register","source":"phone"}`, then streams preview frames and sends photos. Any non-viewer connection must register first or the server answers "Register as the phone camera first." A registered phone's `image` message is always staged in memory for the browser's **Submit photo** button; only submission starts AI generation. `capture_photo` adds a photo to the gallery.
 
 ## Development workflow
 

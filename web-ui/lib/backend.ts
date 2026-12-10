@@ -46,7 +46,7 @@ export interface WhatsAppState {
   message: string;
 }
 
-export type StreamSource = 'wearable' | 'phone';
+export type StreamSource = 'phone';
 
 /**
  * Latest live check of the camera preview for a paper page (accessible_ai/page_check.py).
@@ -158,7 +158,7 @@ export function useBackend() {
   const errorRef = useRef('');
   const streamRef = useRef<{ enabled: boolean; source: StreamSource }>({
     enabled: false,
-    source: 'wearable',
+    source: 'phone',
   });
   photosRef.current = photos;
   statusRef.current = status;
@@ -432,7 +432,7 @@ export function useBackend() {
 
   /**
    * Adds images to the PC gallery as Pending photos. Viewer sockets cannot add photos, so this
-   * uses a short-lived camera-role socket, like the phone camera page does. Photos are shrunk
+   * uses a short-lived socket registered as the phone camera, like the phone camera page does. Photos are shrunk
    * to the size the PC keeps before sending.
    */
   const uploadToGallery = useCallback(async (blobs: Blob[]): Promise<void> => {
@@ -442,6 +442,8 @@ export function useBackend() {
         socket.onopen = () => resolve();
         socket.onerror = () => reject(new Error('Could not reach the PC to upload the photo.'));
       });
+      // Every non-viewer socket must register as the phone camera before it may send photos.
+      socket.send(JSON.stringify({ type: 'camera_register', source: 'phone' }));
       for (const blob of blobs) {
         const data = await blobToBase64(await resizeForUpload(blob));
         await new Promise<void>((resolve, reject) => {

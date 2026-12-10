@@ -1,4 +1,4 @@
-"""Persistent wearable photo gallery. Files stay on the PC until removed."""
+"""Persistent photo gallery. Files stay on the PC until removed."""
 
 import base64
 from datetime import datetime, timezone

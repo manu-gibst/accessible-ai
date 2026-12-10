@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import contextlib
 from io import BytesIO
 import json
 import re
@@ -20,6 +21,16 @@ from accessible_ai.page_check import PageCheck
 from accessible_ai.state import ResponseState
 
 
+@contextlib.asynccontextmanager
+async def phone_camera(url):
+    """A connected phone that has registered; the status and stream_control messages are consumed."""
+    async with connect(url) as camera:
+        await camera.recv()  # status
+        await camera.send(json.dumps({"type": "camera_register", "source": "phone"}))
+        await camera.recv()  # stream_control
+        yield camera
+
+
 def image_bytes():
     output = BytesIO()
     Image.new("RGB", (8, 8), "white").save(output, "PNG")
@@ -31,7 +42,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.claude = AsyncMock()
         self.claude.generate.return_value = "Image answer"
         self.state = ResponseState()
-        self.app = Application(self.state, self.claude, manual_camera_submit=True)
+        self.app = Application(self.state, self.claude)
         self.server = await serve(self.app.connection, "127.0.0.1", 0,
                                   process_request=self.app.http_request)
         self.port = self.server.sockets[0].getsockname()[1]
@@ -71,6 +82,31 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             status_line = (await reader.readline()).decode()
             writer.close()
             self.assertIn(" 404 ", status_line, path)
+
+    async def test_an_unregistered_camera_connection_cannot_do_anything(self):
+        async with connect(self.url) as camera:
+            await camera.recv()  # status
+            await camera.send(json.dumps({"type": "stream_frame", "data": "AAAA"}))
+            reply = json.loads(await camera.recv())
+            self.assertEqual(reply["type"], "error")
+            self.assertIn("Register", reply["message"])
+
+    async def test_the_wearable_stream_source_is_gone(self):
+        async with connect(self.url + "?preview=1") as viewer:
+            await viewer.recv()
+            await viewer.recv()  # camera_state
+            await viewer.send(json.dumps({"type": "stream_subscribe", "source": "wearable",
+                                          "enabled": True}))
+            reply = json.loads(await viewer.recv())
+            self.assertEqual((reply["type"], reply["message"]), ("error", "Unknown camera source."))
+
+    async def test_capture_photo_needs_a_registered_phone(self):
+        async with connect(self.url) as camera:
+            await camera.recv()  # status
+            await camera.send(json.dumps({"type": "capture_photo", "data": "AAAA"}))
+            reply = json.loads(await camera.recv())
+            self.assertEqual(reply["type"], "error")
+            self.assertIn("Register", reply["message"])
 
     async def test_socket_connects_without_pairing(self):
         async with connect(self.url) as websocket:
@@ -144,32 +180,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             publisher.cancel()
             await asyncio.gather(publisher, return_exceptions=True)
 
-    async def test_camera_upload_still_generates_without_manual_submit_flag(self):
-        self.app.manual_camera_submit = False
-        publisher = asyncio.create_task(self.app.publish())
-        try:
-            async with connect(self.url) as camera:
-                await camera.recv()
-                await camera.send(json.dumps({
-                    "type": "image", "data": base64.b64encode(image_bytes()).decode(),
-                }))
-                while True:
-                    message = json.loads(await asyncio.wait_for(camera.recv(), 2))
-                    if message.get("phase") == "ready":
-                        break
-                self.claude.generate.assert_awaited_once()
-                self.assertIsNone(self.app.staged_photo)
-        finally:
-            publisher.cancel()
-            await asyncio.gather(publisher, return_exceptions=True)
-
     async def test_photo_preview_reaches_browser_viewer_but_not_camera_client(self):
         publisher = asyncio.create_task(self.app.publish())
         try:
-            async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
                 await viewer.recv()
                 await viewer.recv()  # camera_state
-                await camera.recv()
+                await viewer.recv()  # camera_presence
                 await camera.send(json.dumps({
                     "type": "image", "data": base64.b64encode(image_bytes()).decode(),
                 }))
@@ -207,10 +224,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.app.photos = PhotoStore(directory)
             publisher = asyncio.create_task(self.app.publish())
             try:
-                async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+                async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
                     await viewer.recv()  # status
                     await viewer.recv()  # camera_state
-                    await camera.recv()  # status
+                    await viewer.recv()  # camera_presence
                     await viewer.send(json.dumps({"type": "stream_subscribe", "enabled": True}))
                     self.assertEqual(json.loads(await camera.recv()),
                                      {"type": "stream_control", "enabled": True})
@@ -305,10 +322,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.app.photos.get(ids[0])["state"], "Pending")
 
     async def test_discard_releases_camera_for_a_new_photo_without_ai(self):
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await viewer.recv()
             await viewer.recv()  # camera_state
-            await camera.recv()
+            await viewer.recv()  # camera_presence
             photo = json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode()})
             await camera.send(photo)
             first = json.loads(await asyncio.wait_for(viewer.recv(), 2))
@@ -325,10 +342,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.claude.generate.assert_not_called()
 
     async def test_new_camera_photo_replaces_pending_photo_without_ai(self):
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await viewer.recv()
             await viewer.recv()  # camera_state
-            await camera.recv()
+            await viewer.recv()  # camera_presence
             first_image = json.dumps({
                 "type": "image", "data": base64.b64encode(image_bytes()).decode(),
             })
@@ -367,10 +384,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.claude.generate.side_effect = generate
         publisher = asyncio.create_task(self.app.publish())
         try:
-            async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
                 await viewer.recv()
                 await viewer.recv()  # camera_state
-                await camera.recv()
+                await viewer.recv()  # camera_presence
                 photo = json.dumps({
                     "type": "image", "data": base64.b64encode(image_bytes()).decode(),
                 })
@@ -415,10 +432,10 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def test_staged_camera_does_not_receive_another_clients_answer_status(self):
         publisher = asyncio.create_task(self.app.publish())
         try:
-            async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+            async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
                 await viewer.recv()
                 await viewer.recv()  # camera_state
-                await camera.recv()
+                await viewer.recv()  # camera_presence
                 photo = json.dumps({"type": "image", "data": base64.b64encode(image_bytes()).decode()})
                 await camera.send(photo)
                 staged = json.loads(await asyncio.wait_for(viewer.recv(), 2))
@@ -474,8 +491,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(publisher, return_exceptions=True)
 
     async def test_malformed_upload_does_not_disconnect_or_call_claude(self):
-        async with connect(self.url) as websocket:
-            await websocket.recv()
+        async with phone_camera(self.url) as websocket:
             await websocket.send(json.dumps({"type": "image", "data": "%%%"}))
             self.assertEqual(json.loads(await websocket.recv())["type"], "error")
             await websocket.send("[]")
@@ -561,8 +577,7 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
         self.fail = False
         self.claude = AsyncMock()
         self.claude.generate.return_value = "Image answer"
-        self.app = Application(ResponseState(), self.claude, manual_camera_submit=True,
-                               page_checker=self.checker)
+        self.app = Application(ResponseState(), self.claude, page_checker=self.checker)
         self.server = await serve(self.app.connection, "127.0.0.1", 0,
                                   process_request=self.app.http_request)
         self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/ws"
@@ -597,10 +612,9 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_preview_is_sent_before_the_check_finishes(self):
         gate = threading.Event()
         self.gates.append(gate)
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await viewer.recv()
             await viewer.recv()  # camera_state
-            await camera.recv()
             await camera.send(self.photo())
             preview = await self.next_of(viewer, "image_preview")
             self.assertTrue(preview["staged"])
@@ -613,10 +627,9 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(json.dumps(self.app.staged_photo.page)), result)
 
     async def test_reconnecting_viewer_receives_the_stored_result(self):
-        async with connect(self.url + "?preview=1") as first, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as first, phone_camera(self.url) as camera:
             await first.recv()
             await first.recv()
-            await camera.recv()
             await camera.send(self.photo())
             await self.next_of(first, "page_check")
             async with connect(self.url + "?preview=1") as second:
@@ -627,10 +640,9 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
     async def test_late_result_for_a_replaced_photo_is_dropped(self):
         first_gate = threading.Event()
         self.gates.append(first_gate)
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await viewer.recv()
             await viewer.recv()
-            await camera.recv()
             await camera.send(self.photo())
             first = await self.next_of(viewer, "image_preview")
             for _ in range(300):  # wait until the first (blocked) check has started
@@ -649,10 +661,9 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_check_reports_no_result_and_leaves_staging_intact(self):
         self.fail = True
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await viewer.recv()
             await viewer.recv()
-            await camera.recv()
             with self.assertLogs("accessible_ai.server", level="WARNING") as logs:
                 await camera.send(self.photo())
                 result = await self.next_of(viewer, "page_check")
@@ -667,10 +678,9 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_checker_means_no_page_check_message(self):
         self.app.page_checker = None
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await viewer.recv()
             await viewer.recv()
-            await camera.recv()
             await camera.send(self.photo())
             await self.next_of(viewer, "image_preview")
             with self.assertRaises(asyncio.TimeoutError):
@@ -712,27 +722,26 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
             if message["type"] == kind:
                 return message
 
-    async def open_pair(self, viewer, camera, source="wearable"):
+    async def open_pair(self, viewer, camera, source="phone"):
         await viewer.recv()  # status
         await viewer.recv()  # camera_state
-        await camera.recv()  # status
         await viewer.send(json.dumps({"type": "stream_subscribe", "enabled": True,
                                       "source": source}))
         await self.next_of(camera, "stream_control")
 
     async def test_stream_frame_is_followed_by_the_page_outline(self):
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await self.open_pair(viewer, camera)
             await camera.send(self.frame)
             self.assertEqual((await self.next_of(viewer, "stream_frame"))["type"], "stream_frame")
             live = await self.next_of(viewer, "page_live")
-            self.assertEqual(live["source"], "wearable")
+            self.assertEqual(live["source"], "phone")
             self.assertEqual(live["corners"], [list(point) for point in self.CORNERS])
             self.assertEqual(len(self.calls), 1)
 
     async def test_no_page_reports_null_corners(self):
         self.result = None
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await self.open_pair(viewer, camera)
             await camera.send(self.frame)
             live = await self.next_of(viewer, "page_live")
@@ -740,7 +749,7 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_frames_are_skipped_while_a_check_is_running(self):
         self.gate = threading.Event()
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await self.open_pair(viewer, camera)
             await camera.send(self.frame)
             await self.next_of(viewer, "stream_frame")
@@ -762,7 +771,7 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
         def failing(data):
             raise RuntimeError("boom")
         self.app.live_checker = failing
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await self.open_pair(viewer, camera)
             with self.assertLogs("accessible_ai.server", level="WARNING") as logs:
                 await camera.send(self.frame)
@@ -772,12 +781,11 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_probe_frame_gets_the_outline_for_that_viewer_only(self):
         async with connect(self.url + "?preview=1") as viewer, \
-                connect(self.url + "?preview=1") as other, connect(self.url) as camera:
+                connect(self.url + "?preview=1") as other, phone_camera(self.url) as camera:
             await viewer.recv()
             await viewer.recv()
             await other.recv()
             await other.recv()
-            await camera.recv()
             await viewer.send(json.dumps({"type": "page_probe",
                                           "data": json.loads(self.frame)["data"]}))
             live = await self.next_of(viewer, "page_live")
@@ -787,10 +795,9 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(self.next_of(other, "page_live"), 0.3)
 
     async def test_camera_cannot_send_probe_frames_and_bad_frames_are_rejected(self):
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await viewer.recv()
             await viewer.recv()
-            await camera.recv()
             await camera.send(json.dumps({"type": "page_probe", "data": "AAAA"}))
             self.assertEqual((await self.next_of(camera, "error"))["type"], "error")
             await viewer.send(json.dumps({"type": "page_probe", "data": "AAAA"}))
@@ -799,7 +806,7 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_checker_means_no_outline_message(self):
         self.app.live_checker = None
-        async with connect(self.url + "?preview=1") as viewer, connect(self.url) as camera:
+        async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
             await self.open_pair(viewer, camera)
             await camera.send(self.frame)
             await self.next_of(viewer, "stream_frame")

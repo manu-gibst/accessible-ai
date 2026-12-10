@@ -18,7 +18,7 @@ export function AccessibleAiApp() {
   const [activeView, setActiveView] = useState<AppView>('camera');
   const [previousView, setPreviousView] =
     useState<Exclude<AppView, 'settings'>>('camera');
-  const [cameraSource, setCameraSource] = useState<CameraSourceOption>('wearable');
+  const [cameraSource, setCameraSource] = useState<CameraSourceOption>('paired-phone');
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');

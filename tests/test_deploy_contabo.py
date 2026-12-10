@@ -31,7 +31,7 @@ class ServiceFileTests(unittest.TestCase):
         options = build_parser().parse_args(command[3:])
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test"}):
             check_hosted(options)
-        self.assertTrue(options.hosted and options.manual_camera_submit)
+        self.assertTrue(options.hosted)
         self.assertEqual((options.host, options.port), ("127.0.0.1", 18765))
         self.assertEqual(options.public_url, "https://manu.wiphk.com")
         self.assertEqual(unit_value(unit, "ReadWritePaths"), [str(options.data_dir).replace("\\", "/")])

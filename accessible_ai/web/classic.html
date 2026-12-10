@@ -62,7 +62,6 @@
     #knowledge-list { margin: 10px 0; padding-left: 22px; overflow-wrap: anywhere; }
     .mode-setting { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 22px; font-weight: 650; }
     .mode-setting input { width: 24px; height: 24px; accent-color: #76d5bc; }
-    #camera-source { width: 100%; min-height: 44px; padding: 8px; border-radius: 10px; background: #0e1b1d; color: inherit; border: 1px solid #55706e; }
     .capture-screen, .gallery-screen, .photo-modal { position: fixed; inset: 0; z-index: 10; background: #0c1719; display: flex; flex-direction: column; }
     .capture-screen { background: #05090a; }
     .capture-screen > img { flex: 1; width: 100%; min-height: 0; object-fit: contain; }
@@ -95,8 +94,6 @@
     <label class="mode-setting" for="capture-mode-toggle">Camera capturing mode <input id="capture-mode-toggle" type="checkbox"></label>
     <p class="small">Show a live camera and save photos on the PC. When the PC is offline, cloud photos and answers exist only during the active session.</p>
     <button id="backend-switch" type="button" class="settings-button" hidden>Use PC again</button>
-    <label class="instructions" for="camera-source">Camera source</label>
-    <select id="camera-source"><option value="wearable">ESP wearable camera</option><option value="phone">Another phone's camera</option></select>
     <div id="phone-camera-setup" hidden><p class="small">On the other phone, open the <a id="phone-camera-link" target="_blank" rel="noopener">Phone camera page</a>, allow camera access, and leave that page open. It needs HTTPS to use the phone camera.</p><button id="phone-camera-copy" type="button" class="settings-button">Copy camera link</button><p id="phone-camera-copy-status" class="small" role="status"></p></div>
     <h2>WhatsApp answers</h2>
     <p class="small">When AI finishes a gallery photo, send that photo and a private link to its photo-and-answer page from your linked WhatsApp account. Enter up to 5 numbers, one per line, with country codes. The link works while this PC is online and stops working if you remove the photo.</p>
@@ -133,7 +130,7 @@
   </section>
   <section aria-labelledby="capture-heading">
     <h2 id="capture-heading">2. Camera photo</h2>
-    <p id="capture-caption" class="small">Press the wearable button to take a photo, even while AI works on the previous one. The newest pending photo replaces the last. Check it here, then press Submit photo to ask AI.</p>
+    <p id="capture-caption" class="small">Tap Capture photo to take a photo on the other phone, even while AI works on the previous one. The newest pending photo replaces the last. Check it here, then press Submit photo to ask AI.</p>
     <div class="capture-stage">
       <img id="capture-preview" alt="Most recent photo received while this page was open" hidden>
       <svg id="page-overlay" aria-hidden="true" hidden></svg>
@@ -157,7 +154,7 @@
 </main>
 <div id="capture-screen" class="capture-screen" hidden>
   <div class="screen-bar"><strong>Camera</strong><span class="spacer"></span><button id="photos-open" type="button">0 photos</button><button id="capture-settings" type="button" class="settings-button">Settings</button></div>
-  <img id="stream-image" alt="Live wearable camera view">
+  <img id="stream-image" alt="Live camera view">
   <p id="stream-status" class="capture-hint" role="status">Waiting for camera stream…</p>
   <button id="remote-capture" type="button" hidden>Capture photo</button>
 </div>
@@ -188,16 +185,14 @@
   let whatsappSocket, whatsappReconnectTimer;
   let stagedCaptureId = null, cameraSubmitting = false;
   const modeKey = 'accessible-ai-camera-capture-mode';
-  const sourceKey = 'accessible-ai-camera-source';
   const backendKey = 'accessible-ai-backend';
   let backendMode = 'desktop';
   try { if (localStorage.getItem(backendKey) === 'cloud') backendMode = 'cloud'; } catch {}
   let captureMode = false, galleryPhotos = [], selectedPhotoId = null;
-  let cameraSource = 'wearable', phoneConnected = false;
+  const cameraSource = 'phone';
+  let phoneConnected = false;
   try { captureMode = localStorage.getItem(modeKey) === 'true'; } catch {}
-  try { if (localStorage.getItem(sourceKey) === 'phone') cameraSource = 'phone'; } catch {}
   element('capture-mode-toggle').checked = captureMode;
-  element('camera-source').value = cameraSource;
   const phoneCameraUrl = new URL('/phone-camera.html', location.href);
   if (accessToken) phoneCameraUrl.searchParams.set('token', accessToken);
   let pageCheck = null;
@@ -289,9 +284,9 @@
     element('remote-capture').hidden = cameraSource !== 'phone';
     element('remote-capture').disabled = !phoneConnected || socket?.readyState !== WebSocket.OPEN;
     element('stream-image').removeAttribute('src');
-    element('stream-status').textContent = cameraSource === 'phone'
-      ? (phoneConnected ? 'Phone connected. Waiting for its camera stream…' : 'Waiting for the other phone. Open the Phone camera page from Settings.')
-      : 'Waiting for wearable camera stream… Press its button to save a photo.';
+    element('stream-status').textContent = phoneConnected
+      ? 'Phone connected. Waiting for its camera stream…'
+      : 'Waiting for the other phone. Open the Phone camera page from Settings.';
   }
   updateCameraSource();
   function subscribeCamera() {
@@ -344,8 +339,7 @@
         photoAction('🗑', 'Remove photo', () => removePhoto(photo.id)));
       card.append(open, state, actions); grid.append(card);
     }
-    if (!galleryPhotos.length) element('gallery-message').textContent = cameraSource === 'phone'
-      ? 'No photos yet. Tap Capture photo in camera mode.' : 'No photos yet. Press the wearable button in camera mode.';
+    if (!galleryPhotos.length) element('gallery-message').textContent = 'No photos yet. Tap Capture photo in camera mode.';
     else element('gallery-message').textContent = 'Photos are stored on this PC until removed.';
     if (selectedPhotoId) updatePhotoModal();
   }
@@ -504,9 +498,7 @@
       if (message.type === 'stream_frame') {
         if (captureMode) {
           element('stream-image').src = `data:image/jpeg;base64,${message.data}`;
-          element('stream-status').textContent = cameraSource === 'phone'
-            ? 'Phone camera connected. Tap Capture photo to save a full-resolution image.'
-            : 'Press the wearable button to save a high-resolution photo.';
+          element('stream-status').textContent = 'Phone camera connected. Tap Capture photo to save a full-resolution image.';
         }
         return;
       }
@@ -523,7 +515,7 @@
           clearPageCheck();
           element('capture-preview').hidden = true;
           element('capture-full').hidden = true;
-          element('capture-caption').textContent = 'The pending photo is no longer available. Press the wearable button to take another.';
+          element('capture-caption').textContent = 'The pending photo is no longer available. Take another photo.';
         }
         updateCameraButton();
         return;
@@ -545,7 +537,7 @@
           clearPageCheck();
           element('capture-preview').hidden = true;
           element('capture-full').hidden = true;
-          element('capture-caption').textContent = 'Photo discarded. Press the wearable button to take another.';
+          element('capture-caption').textContent = 'Photo discarded. Take another photo.';
           if (captureUrl) { URL.revokeObjectURL(captureUrl); captureUrl = null; }
           updateCameraButton();
         }
@@ -641,11 +633,6 @@
     element('settings-toggle').setAttribute('aria-expanded', String(!panel.hidden));
   };
   element('capture-mode-toggle').onchange = event => setCaptureMode(event.target.checked);
-  element('camera-source').onchange = event => {
-    cameraSource = event.target.value;
-    try { localStorage.setItem(sourceKey, cameraSource); } catch {}
-    updateCameraSource(); subscribeCamera(); renderGallery();
-  };
   element('phone-camera-copy').onclick = async () => {
     try {
       await navigator.clipboard.writeText(phoneCameraUrl.href);

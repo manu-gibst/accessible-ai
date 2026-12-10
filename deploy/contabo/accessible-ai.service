@@ -13,7 +13,7 @@ Environment=HOME=/var/lib/accessible-ai
 Environment=PYTHONUNBUFFERED=1
 Environment=PUPPETEER_CACHE_DIR=/opt/accessible-ai/.cache/puppeteer
 Environment=ACCESSIBLE_AI_WHATSAPP_SKILL=/opt/accessible-ai/deploy/contabo/whatsapp/link.cjs
-ExecStart=/opt/accessible-ai/.venv/bin/python -m accessible_ai --hosted --data-dir /var/lib/accessible-ai --manual-camera-submit --public-url https://manu.wiphk.com --host 127.0.0.1 --port 18765
+ExecStart=/opt/accessible-ai/.venv/bin/python -m accessible_ai --hosted --data-dir /var/lib/accessible-ai --public-url https://manu.wiphk.com --host 127.0.0.1 --port 18765
 Restart=always
 RestartSec=3
 NoNewPrivileges=yes

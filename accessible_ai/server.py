@@ -73,7 +73,7 @@ class StagedPhoto:
 
 class Application:
     def __init__(self, state, provider, capture=None, prompt=DEFAULT_PROMPT, token="",
-                 knowledge=None, manual_camera_submit=False, photos=None, whatsapp=None,
+                 knowledge=None, photos=None, whatsapp=None,
                  share_origin=None, page_checker=None, live_checker=None, chat_provider=None, selector=None):
         self.state, self.provider = state, provider
         self.chat_provider = chat_provider  # ClaudeChat: gallery chats become Claude Code sessions
@@ -82,9 +82,7 @@ class Application:
         self.clients = set()
         self.connection_ids = {}  # websocket -> short id used only in the connection log
         self.preview_clients = set()
-        self.stream_clients = set()
         self.phone_stream_clients = set()
-        self.camera_clients = set()
         self.phone_clients = set()
         self.photos = photos
         self.whatsapp = whatsapp
@@ -93,7 +91,6 @@ class Application:
         self.job = None
         self.last_snapshot = None
         self.knowledge = knowledge if knowledge is not None else KnowledgeBase()
-        self.manual_camera_submit = manual_camera_submit
         self.staged_photo = None  # StagedPhoto; never persisted.
         self.active_camera_request = None  # (request_id, owner); may coexist with a staged photo.
         self.capture_id = 0
@@ -211,9 +208,6 @@ class Application:
 
     async def stream_control(self):
         await asyncio.gather(*(self.send_status(camera, json.dumps({
-            "type": "stream_control", "enabled": bool(self.stream_clients),
-        })) for camera in list(self.camera_clients)))
-        await asyncio.gather(*(self.send_status(camera, json.dumps({
             "type": "stream_control", "enabled": bool(self.phone_stream_clients),
         })) for camera in list(self.phone_clients)))
 
@@ -235,8 +229,6 @@ class Application:
                         "viewer" if is_viewer else "camera")
             if is_viewer:
                 self.preview_clients.add(websocket)
-            else:
-                self.camera_clients.add(websocket)
             await websocket.send(json.dumps(self.state.snapshot()))
             if is_viewer:
                 await websocket.send(json.dumps({
@@ -244,15 +236,14 @@ class Application:
                 }))
                 if self.staged_photo:
                     await self.send_staged_preview(websocket)
-            else:
-                if self.stream_clients:
-                    await websocket.send(json.dumps({"type": "stream_control", "enabled": True}))
             async for raw in websocket:
                 try:
                     message = json.loads(raw)
                     if not isinstance(message, dict):
                         raise ValueError("Expected an image or knowledge-base message.")
                     kind = message.get("type")
+                    if not is_viewer and websocket not in self.phone_clients                             and kind != "camera_register":
+                        raise ValueError("Register as the phone camera first.")
                     if kind == "camera_presence_request":
                         if not is_viewer:
                             raise ValueError("Only the app page can check camera presence.")
@@ -263,7 +254,6 @@ class Application:
                     if kind == "camera_register":
                         if is_viewer or message.get("source") != "phone":
                             raise ValueError("Invalid phone camera registration.")
-                        self.camera_clients.discard(websocket)
                         self.phone_clients.add(websocket)
                         LOGGER.info("connection %s registered as phone", connection_id)
                         await websocket.send(json.dumps({
@@ -274,14 +264,12 @@ class Application:
                     if kind == "stream_subscribe":
                         if not is_viewer:
                             raise ValueError("Only the app page can request a camera stream.")
-                        source = message.get("source", "wearable")
-                        if source not in {"wearable", "phone"}:
+                        source = message.get("source", "phone")
+                        if source != "phone":
                             raise ValueError("Unknown camera source.")
-                        self.stream_clients.discard(websocket)
                         self.phone_stream_clients.discard(websocket)
                         if message.get("enabled") is True:
-                            (self.phone_stream_clients if source == "phone" else
-                             self.stream_clients).add(websocket)
+                            self.phone_stream_clients.add(websocket)
                         await self.stream_control()
                         continue
                     if kind == "capture_request":
@@ -303,15 +291,12 @@ class Application:
                             if image.format != "JPEG" or image.width > 640 or image.height > 480:
                                 raise ValueError("Invalid camera stream frame.")
                         payload = json.dumps({"type": "stream_frame", "data": encoded})
-                        from_phone = websocket in self.phone_clients
-                        viewers = self.phone_stream_clients if from_phone else self.stream_clients
+                        viewers = self.phone_stream_clients
                         await asyncio.gather(*(self.send_status(viewer, payload)
                                                for viewer in list(viewers)))
                         if viewers:
                             self.start_live_check(
-                                frame, "phone" if from_phone else "wearable",
-                                lambda: list(self.phone_stream_clients if from_phone
-                                             else self.stream_clients))
+                                frame, "phone", lambda: list(self.phone_stream_clients))
                         continue
                     if kind == "page_probe":
                         # The browser's own camera cannot stream through the PC, so it sends
@@ -397,8 +382,10 @@ class Application:
                         await self.broadcast_gallery()
                         continue
                     if kind == "capture_photo":
+                        # A registered phone adds a gallery photo; the phone camera page and the
+                        # app page's gallery uploads (a short-lived registered socket) use this.
                         if is_viewer or self.photos is None:
-                            raise ValueError("Only the wearable can capture a gallery photo.")
+                            raise ValueError("Only the phone camera can add a gallery photo.")
                         encoded = message.get("data")
                         if not isinstance(encoded, str):
                             raise ValueError("Missing image data.")
@@ -519,7 +506,7 @@ class Application:
                     data = base64.b64decode(encoded, validate=True)
                     if len(data) > MAX_IMAGE_BYTES:
                         raise ValueError("Image exceeds 10 MB.")
-                    if is_viewer or not self.manual_camera_submit:
+                    if is_viewer:
                         if not self.submit(data, prompt):
                             raise ValueError("Finish or pause typing, or wait for the current request.")
                     else:
@@ -531,7 +518,6 @@ class Application:
         finally:
             self.clients.discard(websocket)
             self.preview_clients.discard(websocket)
-            self.camera_clients.discard(websocket)
             was_phone = websocket in self.phone_clients
             LOGGER.info("connection %s closed role=%s after %.1fs code=%s", connection_id,
                         "viewer" if is_viewer else ("phone" if was_phone else "camera"),
@@ -540,8 +526,7 @@ class Application:
             self.phone_clients.discard(websocket)
             if was_phone:
                 await self.camera_presence()
-            if websocket in self.stream_clients or websocket in self.phone_stream_clients:
-                self.stream_clients.discard(websocket)
+            if websocket in self.phone_stream_clients:
                 self.phone_stream_clients.discard(websocket)
                 await self.stream_control()
 

@@ -12,6 +12,6 @@ $env:PATH = "$nodePath;$codexPath;$env:PATH"
 Set-Location -LiteralPath $projectRoot
 $PSDefaultParameterValues['Out-File:Encoding'] = 'utf8'
 while ($true) {
-    & (Join-Path $projectRoot '.venv\Scripts\python.exe') (Join-Path $projectRoot 'scripts\host_contabo.py') --no-desktop --manual-camera-submit 1> (Join-Path $runtimePath 'host_contabo.stdout.log') 2> (Join-Path $runtimePath 'host_contabo.stderr.log')
+    & (Join-Path $projectRoot '.venv\Scripts\python.exe') (Join-Path $projectRoot 'scripts\host_contabo.py') --no-desktop 1> (Join-Path $runtimePath 'host_contabo.stdout.log') 2> (Join-Path $runtimePath 'host_contabo.stderr.log')
     Start-Sleep -Seconds 30
 }

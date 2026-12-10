@@ -62,7 +62,6 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--no-desktop", action="store_true")
-    parser.add_argument("--manual-camera-submit", action="store_true")
     parser.add_argument("--model", help="Codex model")
     options = parser.parse_args()
     app = connector = None
@@ -81,8 +80,6 @@ def main():
             command.append("--demo")
         if options.no_desktop:
             command.append("--no-desktop")
-        if options.manual_camera_submit:
-            command.append("--manual-camera-submit")
         if options.model:
             command.extend(["--model", options.model])
         app = start_with_output(command, cwd=ROOT, env=environment,
