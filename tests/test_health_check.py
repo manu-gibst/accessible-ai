@@ -65,7 +65,7 @@ class BudgetTests(unittest.TestCase):
 
 
 class MainTests(unittest.TestCase):
-    def run_main(self, reason, history):
+    def run_main(self, reason, history, age=None):
         with tempfile.TemporaryDirectory() as folder:
             state = Path(folder) / "restarts.json"
             if history is not None:
@@ -75,6 +75,7 @@ class MainTests(unittest.TestCase):
                 return reason
 
             with patch.object(health_check, "probe", fake_probe), \
+                    patch.object(health_check, "seconds_since_start", return_value=age), \
                     patch.object(health_check.subprocess, "run") as run, \
                     patch.dict("os.environ", {"ACCESSIBLE_AI_TOKEN": TOKEN}):
                 code = health_check.main(["--state", str(state)])
@@ -92,6 +93,17 @@ class MainTests(unittest.TestCase):
         self.assertEqual(code, 1)
         run.assert_called_once_with(["systemctl", "restart", "accessible-ai"], check=True)
         self.assertEqual(len(saved), 1)
+
+    def test_a_service_still_starting_is_not_restarted(self):
+        code, run, saved = self.run_main("cannot connect: ConnectionRefusedError", [], age=5)
+        self.assertEqual(code, 0)
+        run.assert_not_called()
+        self.assertEqual(saved, [])
+
+    def test_a_service_running_past_the_grace_period_is_restarted(self):
+        code, run, _ = self.run_main("no status within 10s", [], age=600)
+        self.assertEqual(code, 1)
+        run.assert_called_once_with(["systemctl", "restart", "accessible-ai"], check=True)
 
     def test_budget_used_up_stops_restarting(self):
         import time

@@ -41,6 +41,20 @@ async def probe(url, token, timeout=10.0):
     return None
 
 
+def seconds_since_start(unit):
+    """How long the unit has been active, or None when systemd cannot say (not active, not Linux)."""
+    try:
+        shown = subprocess.run(["systemctl", "show", unit, "-p", "ActiveEnterTimestampMonotonic",
+                                "--value"], capture_output=True, text=True, timeout=5)
+        started = int(shown.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if started <= 0:
+        return None
+    # systemd's monotonic timestamps and time.monotonic() share CLOCK_MONOTONIC on Linux.
+    return time.monotonic() - started / 1_000_000
+
+
 def may_restart(history, now):
     recent = [moment for moment in history if now - moment < WINDOW]
     return len(recent) < MAX_RESTARTS, recent
@@ -52,11 +66,17 @@ def main(argv=None):
     parser.add_argument("--state", type=Path, default=Path(STATE))
     parser.add_argument("--unit", default="accessible-ai")
     parser.add_argument("--timeout", type=float, default=10.0)
+    parser.add_argument("--grace", type=float, default=60.0,
+                        help="Seconds after the service starts during which it is not restarted")
     options = parser.parse_args(argv)
     reason = asyncio.run(probe(options.url, os.environ.get("ACCESSIBLE_AI_TOKEN", ""),
                                options.timeout))
     if reason is None:
         print("healthy")
+        return 0
+    age = seconds_since_start(options.unit)
+    if age is not None and age < options.grace:
+        print(f"starting ({reason}); {options.unit} started {age:.0f}s ago, not restarting")
         return 0
     try:
         history = json.loads(options.state.read_text(encoding="utf-8"))
