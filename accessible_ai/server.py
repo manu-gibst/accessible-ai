@@ -10,6 +10,8 @@ from io import BytesIO
 import json
 import logging
 from pathlib import Path
+import secrets
+import time
 from urllib.parse import parse_qs, urlsplit
 import warnings
 
@@ -78,6 +80,7 @@ class Application:
         self.selector = selector  # ProviderSelector: the live AI provider choice, or None
         self.capture, self.prompt, self.token = capture, prompt, token
         self.clients = set()
+        self.connection_ids = {}  # websocket -> short id used only in the connection log
         self.preview_clients = set()
         self.stream_clients = set()
         self.phone_stream_clients = set()
@@ -221,9 +224,15 @@ class Application:
 
     async def connection(self, websocket):
         knowledge_upload = None
+        connection_id = secrets.token_hex(3)
+        opened = time.monotonic()
+        is_viewer = False
+        self.connection_ids[websocket] = connection_id
         try:
             self.clients.add(websocket)
             is_viewer = (parse_qs(urlsplit(websocket.request.path).query).get("preview") or []) == ["1"]
+            LOGGER.info("connection %s opened role=%s", connection_id,
+                        "viewer" if is_viewer else "camera")
             if is_viewer:
                 self.preview_clients.add(websocket)
             else:
@@ -256,6 +265,7 @@ class Application:
                             raise ValueError("Invalid phone camera registration.")
                         self.camera_clients.discard(websocket)
                         self.phone_clients.add(websocket)
+                        LOGGER.info("connection %s registered as phone", connection_id)
                         await websocket.send(json.dumps({
                             "type": "stream_control", "enabled": bool(self.phone_stream_clients),
                         }))
@@ -523,6 +533,10 @@ class Application:
             self.preview_clients.discard(websocket)
             self.camera_clients.discard(websocket)
             was_phone = websocket in self.phone_clients
+            LOGGER.info("connection %s closed role=%s after %.1fs code=%s", connection_id,
+                        "viewer" if is_viewer else ("phone" if was_phone else "camera"),
+                        time.monotonic() - opened, websocket.close_code)
+            self.connection_ids.pop(websocket, None)
             self.phone_clients.discard(websocket)
             if was_phone:
                 await self.camera_presence()
@@ -652,7 +666,10 @@ class Application:
     async def send_status(self, client, snapshot):
         try:
             await asyncio.wait_for(client.send(snapshot), 2)
-        except (ConnectionClosed, TimeoutError):
+        except (ConnectionClosed, TimeoutError) as error:
+            if isinstance(error, TimeoutError):
+                LOGGER.info("connection %s closed by server: a send took over 2s",
+                            self.connection_ids.get(client, "unknown"))
             self.clients.discard(client)
             await client.close()
 

@@ -515,6 +515,39 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.state.snapshot()["phase"], "error")
         self.assertIn("timed out", self.state.snapshot()["message"])
 
+    async def wait_for_log(self, logs, text):
+        for _ in range(100):
+            if any(text in line for line in logs.output):
+                return
+            await asyncio.sleep(0.02)
+        self.fail(f"no log line containing {text!r}: {logs.output}")
+
+    async def test_viewer_connection_is_logged_on_open_and_close(self):
+        with self.assertLogs("accessible_ai.server", "INFO") as logs:
+            async with connect(self.url + "?preview=1") as websocket:
+                await websocket.recv()
+            await self.wait_for_log(logs, " closed ")
+        opened = [line for line in logs.output if " opened " in line]
+        closed = [line for line in logs.output if " closed " in line]
+        self.assertEqual(len(opened), 1)
+        self.assertIn("role=viewer", opened[0])
+        self.assertRegex(closed[0], r"connection [0-9a-f]{6} closed role=viewer after \d+\.\ds code=1000")
+
+    async def test_phone_registration_is_logged_without_payloads(self):
+        secret_prompt = "PRIVATE-PROMPT-TEXT-123"
+        with self.assertLogs("accessible_ai.server", "INFO") as logs:
+            async with connect(self.url) as websocket:
+                await websocket.recv()
+                await websocket.send(json.dumps({"type": "camera_register", "source": "phone"}))
+                await self.wait_for_log(logs, "registered as phone")
+                await websocket.send(json.dumps({"type": "image", "data": "not-base64!",
+                                                 "prompt": secret_prompt}))
+                while json.loads(await websocket.recv()).get("type") != "error":
+                    pass  # registration first sends stream_control; wait for the rejection
+            await self.wait_for_log(logs, " closed ")
+        self.assertTrue(any("closed role=phone" in line for line in logs.output))
+        self.assertFalse(any(secret_prompt in line or "not-base64" in line for line in logs.output))
+
 
 class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
     RESULT = PageCheck(
