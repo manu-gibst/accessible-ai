@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart Accessible AI when it stops answering
+After=accessible-ai.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/accessible-ai/env
+ExecStart=/opt/accessible-ai/.venv/bin/python /opt/accessible-ai/scripts/health_check.py --state /var/lib/accessible-ai-health/restarts.json

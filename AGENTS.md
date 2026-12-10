@@ -19,6 +19,9 @@ This Windows application turns a deliberate screen capture or phone upload into 
 - `accessible_ai/web/classic.html`: the original single-file phone page, served at `/classic` as a fallback and covered by `tests/e2e_browser.py`. `phone-camera.html` is the second-phone camera page.
 - Design parts the backend cannot do yet are marked `UNIMPLEMENTED(<feature-id>)` in code and show an "Unimplemented" badge. Find them with `grep -rn "UNIMPLEMENTED" web-ui`.
 - `scripts/host_cloudflare.py`, `scripts/processes.py`, `deploy/`: optional public hosting and Worker proxy.
+- `accessible_ai/logs.py`: timestamped log format and one-line handshake failures. `--hosted` offers OpenRouter only and skips the Codex/Claude CLIs; `--data-dir` keeps all data in one folder.
+- `scripts/health_check.py`: probes the hosted app and restarts it with a restart budget. `scripts/check_public_ws.py`: sends a large message through the public WebSocket (needs `ACCESSIBLE_AI_TOKEN`; do not run it against the live URL as a routine test).
+- `deploy/contabo/`: systemd service and timer files, `env.example`, `install.sh`, `whatsapp/` (the server's own WhatsApp package and QR link script). Keep these files LF (`.gitattributes`).
 - `tests/`: unit, browser, proxy, hosted, and native Windows tests.
 
 ## Wearable camera hardware
@@ -47,5 +50,6 @@ Firmware targets the Arduino IDE on Windows. Never commit Wi-Fi passwords or oth
 - Never print, commit, or copy API tokens or CLI authentication files. Provider subprocesses (Codex and the Claude fallback) should remain confined to temporary directories; Codex stays read-only and Claude only gets the `Read` tool.
 - Local mode has no login or pairing: anyone who can reach the endpoint can submit an image and see the current answer. Hosted mode requires the shared `ACCESSIBLE_AI_TOKEN`; the page URL needs `?token=…`. The static page itself is public. Do not describe local mode as authenticated or private.
 - Do not run `scripts/host_cloudflare.py` as a test: it can redeploy the live Worker at `manu.wiphk.com`. Use isolated demo/browser/Worker tests instead. Do not deploy or change DNS without explicit user direction.
+- The hosted app stores photos, chats, the knowledge base and the WhatsApp session on the Contabo server under `/var/lib/accessible-ai`. Never copy `/etc/accessible-ai/env`. Do not restart or redeploy the server service without the user's direction.
 - Hosting depends on a locally running Windows app and connector; the static page being online does not mean the backend is available.
 - Do not commit `.runtime/`, virtual environments, `node_modules/`, generated caches, credentials, or legacy handoff notes.

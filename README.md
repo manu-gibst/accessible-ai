@@ -114,6 +114,8 @@ The browser E2E script starts and stops its own demo server and headless browser
 
 ## Hosting at manu.wiphk.com
 
+The stable hosted app runs on the Contabo server with OpenRouter only (`--hosted`, data in `--data-dir`), so phones do not depend on this PC. Install, WhatsApp linking, logs, the public check and rollback are in [deploy/contabo/README.md](deploy/contabo/README.md). The rest of this section describes the PC-based setup, which is still used for local work and as the rollback path.
+
 The phone page is deployed as the Cloudflare Worker `accessible-ai-manu`. The `/ws` Worker route normally forwards to the desktop connector. When the PC is offline and cloud fallback is configured, it uses the OpenAI API (`gpt-5.4`) for image answers. Cloud camera photos and answers exist only in the active cloud session's memory and are discarded when it ends or the service restarts. They are not saved to Cloudflare storage or synchronized with PC photos. Desktop typing and uploaded knowledge documents need the PC. Hosting requires `ACCESSIBLE_AI_TOKEN` (16–128 URL-safe characters); `/ws` rejects connections without it, and the hosted page URL needs `?token=…`.
 
 To enable cloud fallback, first rotate any API key that was shared in chat. From this repository, run `setup-cloud-fallback.cmd`. It prompts for the new OpenAI API key and the existing `ACCESSIBLE_AI_TOKEN`, then deploys the Worker. Both values are entered as Cloudflare secrets; they are not saved in source. Keep the `?token=…` URL private. When a phone switches to cloud, it stays there until you tap **Use PC again** in Settings. Open the updated camera link on the other phone so both phones use the same backend. OpenAI API usage is billed to the configured account.

@@ -1,5 +1,51 @@
 # Stable Contabo connector
 
+## Hosted app (from 2026-12-10)
+
+The app now runs on the Contabo server as the systemd service `accessible-ai.service`, in OpenRouter-only mode (`--hosted`). The reverse-SSH connector described below is the rollback path.
+
+Why: on 2026-12-10 phone photos stopped reaching the app. The PC reached Contabo through a congested VPN route, and every phone shared one reverse-SSH connection. A 3 to 5 MB photo held that connection for minutes, so keepalives and new handshakes waited behind it and phones showed "disconnected". Running the app on the server removes the PC, the VPN and the tunnel from the path. Phones also resize photos to at most 2048 px before sending.
+
+```text
+phone / XIAO -> wss://manu.wiphk.com/ws -> Cloudflare Worker
+             -> https://manu-relay.wiphk.com/ws -> Contabo Nginx
+             -> accessible-ai.service on 127.0.0.1:18765
+```
+
+Layout on the server:
+
+- `/opt/accessible-ai`: code and the Python virtual environment.
+- `/var/lib/accessible-ai`: all data (photos, chats, knowledge base, WhatsApp session), owner `accessible-ai`, mode 0700.
+- `/etc/accessible-ai/env`: `ACCESSIBLE_AI_TOKEN` and `OPENROUTER_API_KEY`, owner root, mode 0600. Template: `env.example`. Never commit or copy the real file.
+
+Ship the code and install (nothing is started or enabled by the install script):
+
+```bash
+git archive --format=tar HEAD | ssh contabo "sudo tar -x -C /opt/accessible-ai"
+ssh contabo sudo bash /opt/accessible-ai/deploy/contabo/install.sh
+```
+
+Then fill in `/etc/accessible-ai/env` and run `systemctl enable --now accessible-ai accessible-ai-health.timer`. The timer runs `scripts/health_check.py` every minute; it restarts the service when it stops answering, at most 3 times in 15 minutes.
+
+Link WhatsApp (shows a QR code to scan):
+
+```bash
+sudo -u accessible-ai env ACCESSIBLE_AI_WHATSAPP_AUTH=/var/lib/accessible-ai/whatsapp-auth PUPPETEER_CACHE_DIR=/opt/accessible-ai/.cache/puppeteer node /opt/accessible-ai/deploy/contabo/whatsapp/link.cjs
+```
+
+Logs:
+
+```bash
+journalctl -u accessible-ai
+journalctl -u accessible-ai-health
+```
+
+Public check: with `ACCESSIBLE_AI_TOKEN` in your environment, `python scripts/check_public_ws.py` sends a 4 MB message through `wss://manu.wiphk.com/ws` and reports whether the app answered. It never prints the token.
+
+Rollback: stop and disable the service and the timer (`systemctl disable --now accessible-ai accessible-ai-health.timer`), then run `scripts/host_contabo.py` on the PC as described below.
+
+The install files use LF line endings (see `.gitattributes`) so they work on Linux.
+
 ## Camera capturing mode update (2026-11-03)
 
 Worker version `d287220b-e770-40c6-8fa3-5550da2d2481` publishes the full-screen camera view, PC-backed photo gallery, Like/Remove actions, and per-photo AI results. The Windows backend was restarted with the gallery and stream protocol; the hosted page returned HTTP 200, the authenticated WebSocket reported an empty gallery, and a headless browser showed the capture view connected. The XIAO was flashed with low-resolution stream and high-resolution button-capture firmware. Its camera currently reports probe error `0x106 (ESP_ERR_NOT_SUPPORTED)` and Wi-Fi disconnected, so no physical stream was verified. An older USB camera diagnostic sketch also reported `camera_ready: false`; the new wireless firmware was restored afterward. No real model request was made for these checks.

@@ -1,0 +1,26 @@
+[Unit]
+Description=Accessible AI (hosted, OpenRouter)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=accessible-ai
+Group=accessible-ai
+WorkingDirectory=/opt/accessible-ai
+EnvironmentFile=/etc/accessible-ai/env
+Environment=HOME=/var/lib/accessible-ai
+Environment=PYTHONUNBUFFERED=1
+Environment=PUPPETEER_CACHE_DIR=/opt/accessible-ai/.cache/puppeteer
+Environment=ACCESSIBLE_AI_WHATSAPP_SKILL=/opt/accessible-ai/deploy/contabo/whatsapp/link.cjs
+ExecStart=/opt/accessible-ai/.venv/bin/python -m accessible_ai --hosted --data-dir /var/lib/accessible-ai --manual-camera-submit --public-url https://manu.wiphk.com --host 127.0.0.1 --port 18765
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/accessible-ai
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
