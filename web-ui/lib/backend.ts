@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { resizeForUpload } from './resize';
 
 export type PhotoState = 'Pending' | 'Processing' | 'Finished';
 
@@ -431,7 +432,8 @@ export function useBackend() {
 
   /**
    * Adds images to the PC gallery as Pending photos. Viewer sockets cannot add photos, so this
-   * uses a short-lived camera-role socket, like the phone camera page does.
+   * uses a short-lived camera-role socket, like the phone camera page does. Photos are shrunk
+   * to the size the PC keeps before sending.
    */
   const uploadToGallery = useCallback(async (blobs: Blob[]): Promise<void> => {
     const socket = new WebSocket(socketUrl({ preview: false, backend: modeRef.current }));
@@ -441,7 +443,7 @@ export function useBackend() {
         socket.onerror = () => reject(new Error('Could not reach the PC to upload the photo.'));
       });
       for (const blob of blobs) {
-        const data = await blobToBase64(blob);
+        const data = await blobToBase64(await resizeForUpload(blob));
         await new Promise<void>((resolve, reject) => {
           socket.onmessage = (event) => {
             const message = JSON.parse(event.data);

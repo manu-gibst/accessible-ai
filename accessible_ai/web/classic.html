@@ -173,6 +173,7 @@
   <div id="modal-answer" class="modal-answer" aria-live="polite"></div>
 </div>
 <script src="/vendor/answer-renderer.js"></script>
+<script src="/vendor/photo-resize.js"></script>
 <script>
   const element = id => document.getElementById(id);
   function clearOldFragment() {
@@ -755,11 +756,12 @@
   element('send').onclick = async () => {
     uploading = true; updateButton(); element('error').hidden = true;
     try {
+      const photo = await window.resizePhotoForUpload(imageFile);
       const data = await new Promise((resolve, reject) => {
         const reader = new FileReader();
         reader.onload = () => resolve(reader.result.split(',')[1]);
         reader.onerror = () => reject(new Error('Unable to read this image.'));
-        reader.readAsDataURL(imageFile);
+        reader.readAsDataURL(photo);
       });
       socket.send(JSON.stringify({ type: 'image', data, prompt: element('prompt').value }));
     } catch (error) { uploading = false; showError(error.message); }
