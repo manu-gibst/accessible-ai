@@ -94,7 +94,7 @@ test('join, pairing and admin routes serve their static pages with security head
     requested.push(path);
     return new Response(`page:${path}`, { headers: { 'Content-Type': 'text/html' } });
   } } };
-  const cases = [['/join/abc', '/join.html'], ['/pair/abc', '/join.html'], ['/admin', '/admin.html']];
+  const cases = [['/join/abc', '/join'], ['/pair/abc', '/join'], ['/admin', '/admin']];
   for (const [path, asset] of cases) {
     const response = await worker.fetch(new Request(`https://manu.wiphk.com${path}`), env);
     assert.equal(response.status, 200);
@@ -104,7 +104,7 @@ test('join, pairing and admin routes serve their static pages with security head
     assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
     assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
   }
-  assert.deepEqual(requested, ['/join.html', '/join.html', '/admin.html']);
+  assert.deepEqual(requested, ['/join', '/join', '/admin']);
 });
 
 test('cloud fallback requires its secrets and the shared access token', async () => {

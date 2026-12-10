@@ -66,8 +66,8 @@ export default {
       }
     }
     let assetRequest = request;
-    if (/^\/(?:join|pair)\/[^/]+$/.test(url.pathname)) assetRequest = new Request(new URL('/join.html', request.url), request);
-    else if (url.pathname === '/admin') assetRequest = new Request(new URL('/admin.html', request.url), request);
+    if (/^\/(?:join|pair)\/[^/]+$/.test(url.pathname)) assetRequest = new Request(new URL('/join', request.url), request);
+    else if (url.pathname === '/admin') assetRequest = new Request(new URL('/admin', request.url), request);
     const response = await env.ASSETS.fetch(assetRequest);
     const headers = new Headers(response.headers);
     headers.set('Cache-Control', 'no-store');
