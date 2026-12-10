@@ -46,6 +46,15 @@
     try { if (!requestedBackend && localStorage.getItem(backendKey) === 'cloud') backendMode = 'cloud'; } catch {}
     let socket, stream, frameTimer, reconnectTimer, sending = false, capturing = false, streamEnabled = false, registered = false;
     let wakeLock, unlockTimer;
+    let opened = false, failedBeforeOpen = 0, stopped = false;
+    const REMOVED_TEXT = 'This phone is no longer connected. Ask for a new pairing link.';
+    function stopForGood() {
+      stopped = true;
+      clearTimeout(reconnectTimer);
+      connection.textContent = 'Not connected';
+      message.textContent = REMOVED_TEXT;
+      button.disabled = true;
+    }
     function send(payload) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
     }
@@ -148,6 +157,8 @@
     }
     function connect() {
       clearTimeout(reconnectTimer);
+      if (stopped) return;
+      opened = false;
       connection.textContent = 'Connecting…';
       const params = new URLSearchParams();
       if (token) params.set('token', token);
@@ -155,6 +166,7 @@
       const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
       socket = new WebSocket(`${scheme}://${location.host}/ws?${params}`);
       socket.onopen = () => {
+        opened = true; failedBeforeOpen = 0;
         connection.textContent = 'Connected';
         registerIfReady();
         updateButton();
@@ -171,8 +183,12 @@
         if (incoming.type === 'gallery_captured') message.textContent = 'Photo saved to the gallery.';
         if (incoming.type === 'error') message.textContent = incoming.message;
       };
-      socket.onclose = () => {
-        connection.textContent = 'Disconnected'; streamEnabled = false; registered = false; updateButton();
+      socket.onclose = event => {
+        streamEnabled = false; registered = false;
+        // Code 1008 means access was removed. A browser reports a refused handshake (401 or 403)
+        // only as a close without ever opening, so two such closes in a row count the same way.
+        if (event.code === 1008 || (!opened && ++failedBeforeOpen >= 2)) { stopForGood(); updateButton(); return; }
+        connection.textContent = 'Disconnected'; updateButton();
         reconnectTimer = setTimeout(connect, 2000);
       };
       socket.onerror = () => { connection.textContent = 'Connection failed'; };

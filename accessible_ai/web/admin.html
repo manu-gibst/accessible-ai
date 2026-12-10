@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Accessible AI admin</title>
+<style>
+:root{color-scheme:light}
+body{font-family:system-ui,sans-serif;background:#fff;color:#000;max-width:1000px;margin:0 auto;padding:24px 16px;font-size:1.1rem;line-height:1.45}
+h1{font-size:1.8rem;margin:0 0 12px}h2{font-size:1.35rem;margin:28px 0 10px}
+label{display:block;font-weight:700;margin:12px 0 6px}
+input[type=text],input[type=password]{font:inherit;padding:12px;border:3px solid #000;border-radius:8px;width:100%;max-width:480px;background:#fff;color:#000}
+button{font:inherit;font-weight:700;min-height:48px;padding:10px 18px;border-radius:8px;border:3px solid #000;background:#fff;color:#000;cursor:pointer;margin:4px 6px 4px 0}
+button.primary{background:#0b2f9f;color:#fff}
+button.danger{border-color:#8a0010;color:#8a0010}
+button:disabled{opacity:.55;cursor:not-allowed}
+:focus-visible{outline:4px solid #b35900;outline-offset:3px}
+#status{margin:16px 0;padding:12px;border:3px solid #000;border-radius:8px;min-height:1.5em;font-weight:700}
+#status.bad{border-color:#8a0010;color:#8a0010}
+table{border-collapse:collapse;width:100%;margin-top:8px}
+caption{text-align:left;font-weight:700;padding:6px 0}
+th,td{border:2px solid #000;padding:8px;text-align:left;vertical-align:top}
+th{background:#e6e6e6}
+ul.devices{margin:0;padding-left:18px}
+.muted{color:#333}
+#invite[hidden],#login[hidden],#main[hidden]{display:none}
+#invite{border:3px solid #000;border-radius:8px;padding:12px;margin-top:16px}
+#invite input{max-width:none}
+</style></head><body>
+<main>
+<h1>Accessible AI admin</h1>
+<div id="status" role="status" aria-live="polite">Not connected.</div>
+
+<section id="login" aria-labelledby="login-h">
+<h2 id="login-h">Sign in</h2>
+<form id="login-form">
+<label for="token">Owner token</label>
+<input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
+<div><button class="primary" type="submit">Connect</button></div>
+</form>
+</section>
+
+<div id="main" hidden>
+<section aria-labelledby="add-h">
+<h2 id="add-h">Add a person</h2>
+<form id="add-form">
+<label for="person-name">Name</label>
+<input id="person-name" type="text" autocomplete="off" maxlength="60">
+<div><button class="primary" type="submit">Add person</button></div>
+</form>
+<div id="invite" hidden>
+<h3 id="invite-h" style="margin:0 0 8px;font-size:1.15rem"></h3>
+<label for="invite-link">Invite link</label>
+<input id="invite-link" type="text" readonly>
+<div><button id="copy-invite" type="button">Copy invite link</button></div>
+<p class="muted">Send this link to them; it works once and expires in 7 days.</p>
+</div>
+</section>
+
+<section aria-labelledby="people-h">
+<h2 id="people-h">People</h2>
+<p id="empty" class="muted" hidden>No people yet.</p>
+<table id="people" hidden>
+<caption>People and their phones</caption>
+<thead><tr>
+<th scope="col">Name</th><th scope="col">Last seen</th><th scope="col">Devices</th>
+<th scope="col">Answers today / total</th><th scope="col">Photos</th><th scope="col">Size</th>
+<th scope="col">Actions</th>
+</tr></thead>
+<tbody id="rows"></tbody>
+</table>
+</section>
+</div>
+</main>
+<script>
+(function () {
+  'use strict';
+  var KEY = 'aai-admin-token';
+  var statusEl = document.getElementById('status');
+  var loginSection = document.getElementById('login');
+  var mainSection = document.getElementById('main');
+  var tokenInput = document.getElementById('token');
+  var rows = document.getElementById('rows');
+  var table = document.getElementById('people');
+  var empty = document.getElementById('empty');
+  var invite = document.getElementById('invite');
+  var inviteLink = document.getElementById('invite-link');
+  var socket = null, reconnectTimer = null, opened = false, stopped = true;
+  var users = [];
+
+  function say(text, bad) { statusEl.textContent = text; statusEl.className = bad ? 'bad' : ''; }
+  function getToken() { try { return sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
+  function setToken(v) { try { if (v) sessionStorage.setItem(KEY, v); else sessionStorage.removeItem(KEY); } catch (e) {} }
+
+  function showLogin() {
+    stopped = true; clearTimeout(reconnectTimer);
+    mainSection.hidden = true; loginSection.hidden = false;
+    tokenInput.value = '';
+  }
+
+  function connect() {
+    clearTimeout(reconnectTimer);
+    var token = getToken();
+    if (!token) { showLogin(); return; }
+    stopped = false; opened = false;
+    say('Connecting…');
+    var scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    var s = new WebSocket(scheme + '://' + location.host + '/ws?admin=1&token=' + encodeURIComponent(token));
+    socket = s;
+    s.onopen = function () {
+      opened = true;
+      loginSection.hidden = true; mainSection.hidden = false;
+      say('Connected.');
+      send({ type: 'admin_list' });
+    };
+    s.onmessage = function (event) {
+      var m;
+      try { m = JSON.parse(event.data); } catch (e) { return; }
+      if (m.type === 'admin_users') { users = m.users || []; render(); }
+      else if (m.type === 'admin_invite') showInvite(m);
+      else if (m.type === 'error') say(String(m.message || 'Something went wrong.'), true);
+    };
+    s.onclose = function () {
+      if (socket !== s) return;
+      if (!opened) {
+        // A refused handshake (401 or 403) only shows up as a close without opening.
+        setToken('');
+        showLogin();
+        say('That token was not accepted, or the server is not reachable.', true);
+        return;
+      }
+      if (stopped) return;
+      say('Disconnected. Reconnecting…', true);
+      reconnectTimer = setTimeout(connect, 2000);
+    };
+  }
+
+  function send(payload) {
+    if (socket && socket.readyState === WebSocket.OPEN) { socket.send(JSON.stringify(payload)); return true; }
+    say('Not connected yet. Try again in a moment.', true);
+    return false;
+  }
+
+  function el(tag, text, attrs) {
+    var node = document.createElement(tag);
+    if (text != null) node.textContent = text;
+    if (attrs) for (var k in attrs) node.setAttribute(k, attrs[k]);
+    return node;
+  }
+
+  function ago(iso) {
+    if (!iso) return 'never';
+    var t = Date.parse(iso);
+    if (isNaN(t)) return 'unknown';
+    var sec = Math.max(0, Math.round((Date.now() - t) / 1000));
+    if (sec < 60) return 'just now';
+    if (sec < 3600) return Math.floor(sec / 60) + ' minutes ago';
+    if (sec < 86400) return Math.floor(sec / 3600) + ' hours ago';
+    return Math.floor(sec / 86400) + ' days ago';
+  }
+
+  function size(bytes) {
+    var b = Number(bytes) || 0;
+    if (b < 1024 * 1024) return Math.max(0, Math.round(b / 1024)) + ' KB';
+    if (b < 1024 * 1024 * 1024) return (b / 1048576).toFixed(1) + ' MB';
+    return (b / 1073741824).toFixed(2) + ' GB';
+  }
+
+  function action(label, name, key, payload, danger, confirmText) {
+    var b = el('button', label, { type: 'button', 'aria-label': label + ': ' + name, 'data-key': key });
+    if (danger) b.className = 'danger';
+    b.addEventListener('click', function () {
+      if (confirmText && !window.confirm(confirmText)) return;
+      send(payload);
+    });
+    return b;
+  }
+
+  function render() {
+    var active = document.activeElement;
+    var focusKey = active && active.getAttribute ? active.getAttribute('data-key') : null;
+    rows.textContent = '';
+    empty.hidden = users.length > 0;
+    table.hidden = users.length === 0;
+    users.forEach(function (u) {
+      var name = u.name || 'Unnamed';
+      var tr = el('tr');
+      var nameCell = el('th', name + (u.is_owner ? ' (owner)' : '') + (u.revoked ? ' (revoked)' : ''), { scope: 'row' });
+      tr.appendChild(nameCell);
+      var seen = 0;
+      (u.devices || []).forEach(function (d) { if (d.last_seen && (!seen || Date.parse(d.last_seen) > seen)) seen = Date.parse(d.last_seen); });
+      tr.appendChild(el('td', seen ? ago(new Date(seen).toISOString()) : 'never'));
+      var devCell = el('td');
+      if (!(u.devices || []).length) devCell.textContent = 'No phones';
+      else {
+        var ul = el('ul', null, { 'class': 'devices' });
+        u.devices.forEach(function (d) {
+          var li = el('li', (d.role === 'camera' ? 'Camera phone' : 'Viewer phone') + ', last seen ' + ago(d.last_seen) + (d.revoked ? ', revoked' : '') + ' ');
+          if (!d.revoked) li.appendChild(action('Revoke', (d.role === 'camera' ? 'camera phone' : 'viewer phone') + ' of ' + name, 'dev-' + d.id,
+            { type: 'admin_revoke_device', device_id: d.id }, true,
+            'Revoke this phone? It will be disconnected right away.'));
+          ul.appendChild(li);
+        });
+        devCell.appendChild(ul);
+      }
+      tr.appendChild(devCell);
+      tr.appendChild(el('td', (u.answers_today || 0) + ' / ' + (u.answers_total || 0)));
+      tr.appendChild(el('td', String(u.photos || 0)));
+      tr.appendChild(el('td', size(u.bytes)));
+      var act = el('td');
+      act.appendChild(action('New invite link', name, 'inv-' + u.id, { type: 'admin_new_invite', user_id: u.id }, false));
+      if (!u.is_owner) {
+        if (!u.revoked) act.appendChild(action('Revoke person', name, 'rev-' + u.id, { type: 'admin_revoke_user', user_id: u.id }, true,
+          'Revoke ' + name + '? All their phones are disconnected. Their data is kept.'));
+        act.appendChild(action('Delete person and data', name, 'del-' + u.id, { type: 'admin_delete_user', user_id: u.id }, true,
+          'Delete ' + name + ' and all their photos and chats? This cannot be undone.'));
+      }
+      tr.appendChild(act);
+      rows.appendChild(tr);
+    });
+    if (focusKey) {
+      var again = rows.querySelector('[data-key="' + focusKey.replace(/"/g, '') + '"]');
+      if (again) again.focus();
+    }
+  }
+
+  function showInvite(m) {
+    document.getElementById('invite-h').textContent = 'Invite for ' + (m.name || 'this person');
+    inviteLink.value = location.origin + String(m.path || '');
+    invite.hidden = false;
+    say('Invite link ready for ' + (m.name || 'this person') + '.');
+    inviteLink.focus();
+    inviteLink.select();
+  }
+
+  document.getElementById('login-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var v = tokenInput.value.trim();
+    if (!v) { say('Enter the owner token.', true); tokenInput.focus(); return; }
+    setToken(v); tokenInput.value = '';
+    connect();
+  });
+  document.getElementById('add-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var input = document.getElementById('person-name');
+    var name = input.value.trim();
+    if (!name) { say('Type a name first.', true); input.focus(); return; }
+    if (send({ type: 'admin_create_user', name: name })) { input.value = ''; say('Adding ' + name + '…'); }
+  });
+  document.getElementById('copy-invite').addEventListener('click', function () {
+    var text = inviteLink.value;
+    function done(ok) { say(ok ? 'Invite link copied.' : 'Could not copy. Select the link and copy it by hand.', !ok); }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+    else { inviteLink.select(); try { done(document.execCommand('copy')); } catch (e) { done(false); } }
+  });
+
+  if (getToken()) connect(); else { showLogin(); say('Enter the owner token to continue.'); }
+})();
+</script></body></html>

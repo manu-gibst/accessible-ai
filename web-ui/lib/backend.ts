@@ -7,6 +7,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { resizeForUpload } from './resize';
+import {
+  applyPairingMessage,
+  INITIAL_PAIRING,
+  isAccessRemoved,
+  type PairingState,
+} from './pairing';
 
 export type PhotoState = 'Pending' | 'Processing' | 'Finished';
 
@@ -129,6 +135,8 @@ export function useBackend() {
   const [pageLive, setPageLive] = useState<PageLive | null>(null);
   const [phoneConnected, setPhoneConnected] = useState(false);
   const [lastError, setLastError] = useState('');
+  const [pairing, setPairing] = useState<PairingState>(INITIAL_PAIRING);
+  const [accessRemoved, setAccessRemoved] = useState(false);
   const [knowledge, setKnowledge] = useState<KnowledgeStatus>({
     loaded: false,
     documents: [],
@@ -156,6 +164,8 @@ export function useBackend() {
   const statusRef = useRef<ServerStatus | null>(null);
   const modeRef = useRef<BackendMode>('desktop');
   const errorRef = useRef('');
+  const pairingRef = useRef<PairingState>(INITIAL_PAIRING);
+  pairingRef.current = pairing;
   const streamRef = useRef<{ enabled: boolean; source: StreamSource }>({
     enabled: false,
     source: 'phone',
@@ -248,8 +258,24 @@ export function useBackend() {
               waiter.resolve();
             }
             break;
+          case 'pairing_link':
+            setPairing((prev) =>
+              applyPairingMessage(prev, message, {
+                origin: window.location.origin,
+                legacyLink: phoneCameraLink(modeRef.current),
+              })
+            );
+            break;
           case 'error':
-            if (waiterRef.current) {
+            if (pairingRef.current.pending) {
+              // The PC app has no accounts, so it answers a pairing request with an error.
+              setPairing((prev) =>
+                applyPairingMessage(prev, message, {
+                  origin: window.location.origin,
+                  legacyLink: phoneCameraLink(modeRef.current),
+                })
+              );
+            } else if (waiterRef.current) {
               const waiter = waiterRef.current;
               waiterRef.current = null;
               waiter.reject(new Error(message.message));
@@ -262,7 +288,11 @@ export function useBackend() {
             break;
         }
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
+        if (isAccessRemoved(event)) {
+          closed = true;
+          setAccessRemoved(true);
+        }
         setConnected(false);
         setStreamFrame(null);
         setPageLive(null);
@@ -303,7 +333,11 @@ export function useBackend() {
           setProvider((prev) => ({ ...prev, message: message.message }));
         }
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
+        if (isAccessRemoved(event)) {
+          closed = true;
+          setAccessRemoved(true);
+        }
         setProvider((prev) => ({
           ...prev,
           connected: false,
@@ -352,7 +386,11 @@ export function useBackend() {
           setWhatsapp((prev) => ({ ...prev, message: message.message }));
         }
       };
-      socket.onclose = () => {
+      socket.onclose = (event) => {
+        if (isAccessRemoved(event)) {
+          closed = true;
+          setAccessRemoved(true);
+        }
         setWhatsapp((prev) => ({
           ...prev,
           available: false,
@@ -431,19 +469,17 @@ export function useBackend() {
   );
 
   /**
-   * Adds images to the PC gallery as Pending photos. Viewer sockets cannot add photos, so this
-   * uses a short-lived socket registered as the phone camera, like the phone camera page does. Photos are shrunk
-   * to the size the PC keeps before sending.
+   * Adds images to the gallery as Pending photos over a short-lived viewer socket (the server
+   * accepts capture_photo from viewers, so no camera registration is needed). Photos are shrunk
+   * to the size the server keeps before sending.
    */
   const uploadToGallery = useCallback(async (blobs: Blob[]): Promise<void> => {
-    const socket = new WebSocket(socketUrl({ preview: false, backend: modeRef.current }));
+    const socket = new WebSocket(socketUrl({ preview: true, backend: modeRef.current }));
     try {
       await new Promise<void>((resolve, reject) => {
         socket.onopen = () => resolve();
         socket.onerror = () => reject(new Error('Could not reach the PC to upload the photo.'));
       });
-      // Every non-viewer socket must register as the phone camera before it may send photos.
-      socket.send(JSON.stringify({ type: 'camera_register', source: 'phone' }));
       for (const blob of blobs) {
         const data = await blobToBase64(await resizeForUpload(blob));
         await new Promise<void>((resolve, reject) => {
@@ -461,6 +497,15 @@ export function useBackend() {
       socket.close();
     }
   }, []);
+
+  /** Asks the server for a one-time link that turns another phone into the camera. */
+  const requestPairing = useCallback(() => {
+    setPairing({ link: null, pending: true });
+    if (!send({ type: 'pairing_request' })) {
+      setPairing(INITIAL_PAIRING);
+      setLastError('Connection lost. Try again.');
+    }
+  }, [send]);
 
   const requestKnowledge = useCallback(
     (message: object, expectedType: 'knowledge_ack' | 'knowledge_status') =>
@@ -538,6 +583,10 @@ export function useBackend() {
     pageLive,
     phoneConnected,
     lastError,
+    pairingLink: pairing.link,
+    pairingPending: pairing.pending,
+    requestPairing,
+    accessRemoved,
     clearError: () => setLastError(''),
     knowledge,
     knowledgeBusy,

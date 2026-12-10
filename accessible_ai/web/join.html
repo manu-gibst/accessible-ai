@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Join Accessible AI</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#f7f7f7;color:#171717;max-width:520px;margin:0 auto;padding:32px 20px}
+button{font:inherit;font-size:1.1rem;padding:14px 22px;border-radius:12px;border:0;background:#1f4fd8;color:#fff;width:100%}
+button:focus-visible{outline:4px solid #171717;outline-offset:3px}
+button:disabled{opacity:.6}#msg{margin-top:16px;min-height:1.5em}.bad{color:#b00020}
+</style></head><body><main>
+<h1 id="title">Join Accessible AI</h1>
+<p id="lead">Tap the button to connect this phone. This link works once.</p>
+<button id="go" type="button">Open Accessible AI</button>
+<p id="msg" role="status" aria-live="polite"></p>
+</main>
+<script>
+(function () {
+  var parts = location.pathname.split('/').filter(Boolean);
+  var kind = parts[0], code = parts[1] || '';
+  var camera = kind === 'pair';
+  if (camera) {
+    document.getElementById('title').textContent = 'Use this phone as the camera';
+    document.getElementById('go').textContent = 'Connect this phone as the camera';
+  }
+  var msg = document.getElementById('msg'), go = document.getElementById('go');
+  function fail(text) { msg.className = 'bad'; msg.textContent = text; go.disabled = true; }
+  go.addEventListener('click', function () {
+    go.disabled = true; msg.className = ''; msg.textContent = 'Connecting…';
+    var scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+    var socket = new WebSocket(scheme + '://' + location.host + '/ws?join=' + encodeURIComponent(code));
+    var joined = false;
+    socket.onmessage = function (event) {
+      try { joined = JSON.parse(event.data).type === 'joined'; } catch (e) {}
+      if (joined) location.replace(camera ? '/phone-camera.html' : '/');
+    };
+    socket.onclose = function () {
+      if (!joined) fail('This link has expired or was already used. Ask the owner for a new one.');
+    };
+  });
+})();
+</script></body></html>

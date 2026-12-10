@@ -67,6 +67,17 @@ export function AccessibleAiApp() {
     if (view === 'camera' || view === 'text') setPreviousView(view);
   };
 
+  if (backend.accessRemoved) {
+    return (
+      <main className="flex min-h-dvh w-full items-center justify-center bg-[#090A0D] p-6 text-[#F8FAFC]">
+        <div role="alert" className="max-w-md text-center">
+          <h1 className="text-2xl font-bold">Access was removed.</h1>
+          <p className="mt-3 text-lg">Ask the owner for a new invite.</p>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <div
