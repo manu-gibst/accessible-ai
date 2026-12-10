@@ -137,8 +137,8 @@ class WhatsAppDeliveryTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(json.loads(await ws.recv())["numbers"], ["+12345678901"])
                     image = BytesIO()
                     Image.new("RGB", (8, 8), "white").save(image, format="PNG")
-                    app.submit(image.getvalue())
-                    await asyncio.wait_for(app.job, 3)
+                    app.owner.submit(image.getvalue())
+                    await asyncio.wait_for(app.owner.job, 3)
                     await asyncio.sleep(0.1)
                     self.assertEqual(send.await_count, 0)
             finally:
@@ -159,9 +159,9 @@ class WhatsAppDeliveryTests(unittest.IsolatedAsyncioTestCase):
             app = Application(ResponseState(), provider, token="0123456789abcdef",
                               whatsapp=config, photos=photos,
                               share_origin="https://manu.wiphk.com")
-            app.state.begin()
+            app.owner.state.begin()
             photos.processing(item["id"])
-            await app.generate_gallery(item["id"], image.getvalue(), "")
+            await app.owner.generate_gallery(item["id"], image.getvalue(), "")
             await asyncio.sleep(0.1)
             self.assertEqual(send.await_count, 1)
             number, answer, photo = send.await_args.args

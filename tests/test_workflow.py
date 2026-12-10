@@ -61,7 +61,7 @@ class ScreenshotWorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(corner.update(999, 0, 1000, 800, 0.5), "capture")
         self.assertTrue(app.submit())
         self.assertFalse(app.submit())
-        await app.job
+        await app.owner.job
         capture.assert_called_once()
         provider.generate.assert_awaited_once()
         self.assertEqual(state.snapshot()["phase"], "ready")

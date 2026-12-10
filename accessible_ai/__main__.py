@@ -132,7 +132,7 @@ def build_app(options):
 
 async def run(options):
     app = build_app(options)
-    state = app.state
+    state = app.owner.state
     desktop = None
     context = None
     if options.cert:

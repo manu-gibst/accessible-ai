@@ -43,6 +43,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.claude.generate.return_value = "Image answer"
         self.state = ResponseState()
         self.app = Application(self.state, self.claude)
+        self.workspace = self.app.workspace("owner")
         self.server = await serve(self.app.connection, "127.0.0.1", 0,
                                   process_request=self.app.http_request)
         self.port = self.server.sockets[0].getsockname()[1]
@@ -51,8 +52,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.server.close()
         await self.server.wait_closed()
-        if self.app.job:
-            await self.app.job
+        if self.workspace.job:
+            await self.workspace.job
 
     async def test_classic_page_is_served_without_pairing_controls(self):
         async with httpx.AsyncClient() as client:
@@ -221,7 +222,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_capture_gallery_stream_and_ai_result(self):
         with tempfile.TemporaryDirectory() as directory:
-            self.app.photos = PhotoStore(directory)
+            self.workspace.photos = PhotoStore(directory)
             publisher = asyncio.create_task(self.app.publish())
             try:
                 async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
@@ -273,8 +274,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         chat.remove = Mock()
         self.app.chat_provider = chat
         with tempfile.TemporaryDirectory() as directory:
-            self.app.photos = PhotoStore(directory)
-            ids = [self.app.photos.add(image_bytes())["id"] for _ in range(2)]
+            self.workspace.photos = PhotoStore(directory)
+            ids = [self.workspace.photos.add(image_bytes())["id"] for _ in range(2)]
             publisher = asyncio.create_task(self.app.publish())
             try:
                 async with connect(self.url + "?preview=1") as viewer:
@@ -308,8 +309,8 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_several_photos_without_claude_chats_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
-            self.app.photos = PhotoStore(directory)
-            ids = [self.app.photos.add(image_bytes())["id"] for _ in range(2)]
+            self.workspace.photos = PhotoStore(directory)
+            ids = [self.workspace.photos.add(image_bytes())["id"] for _ in range(2)]
             async with connect(self.url + "?preview=1") as viewer:
                 await viewer.recv()
                 await viewer.recv()
@@ -319,7 +320,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                     if message.get("type") == "error":
                         break
                 self.assertIn("Claude Code", message["message"])
-            self.assertEqual(self.app.photos.get(ids[0])["state"], "Pending")
+            self.assertEqual(self.workspace.photos.get(ids[0])["state"], "Pending")
 
     async def test_discard_releases_camera_for_a_new_photo_without_ai(self):
         async with connect(self.url + "?preview=1") as viewer, phone_camera(self.url) as camera:
@@ -361,7 +362,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertGreater(second["capture_id"], first["capture_id"])
             with Image.open(BytesIO(base64.b64decode(second["data"]))) as preview:
                 self.assertEqual(preview.size, (16, 12))
-            self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
+            self.assertEqual(self.workspace.staged_photo.capture_id, second["capture_id"])
             self.claude.generate.assert_not_called()
 
     async def test_camera_can_stage_next_photo_while_previous_answer_generates(self):
@@ -405,13 +406,13 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                                              item["type"] == "image_preview" and
                                              item.get("capture_id") != first["capture_id"])
                 self.assertEqual(self.state.snapshot()["phase"], "generating")
-                self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
+                self.assertEqual(self.workspace.staged_photo.capture_id, second["capture_id"])
                 release.set()
                 ready = await receive_until(camera, lambda item:
                                             item.get("phase") == "ready" and
                                             item["request_id"] == 1)
                 self.assertEqual(ready["response"], "First answer")
-                self.assertEqual(self.app.staged_photo.capture_id, second["capture_id"])
+                self.assertEqual(self.workspace.staged_photo.capture_id, second["capture_id"])
                 await viewer.send(json.dumps({
                     "type": "submit_camera", "capture_id": second["capture_id"],
                 }))
@@ -517,17 +518,17 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(publisher, return_exceptions=True)
 
     async def test_bad_image_reports_error_and_can_retry(self):
-        self.assertTrue(self.app.submit(b"not an image"))
-        await self.app.job
+        self.assertTrue(self.workspace.submit(b"not an image"))
+        await self.workspace.job
         self.assertEqual(self.state.snapshot()["phase"], "error")
-        self.assertTrue(self.app.submit(image_bytes()))
-        await self.app.job
+        self.assertTrue(self.workspace.submit(image_bytes()))
+        await self.workspace.job
         self.assertEqual(self.state.snapshot()["phase"], "ready")
 
     async def test_timeout_clears_busy_state(self):
         self.claude.generate.side_effect = TimeoutError
-        self.app.submit(image_bytes())
-        await self.app.job
+        self.workspace.submit(image_bytes())
+        await self.workspace.job
         self.assertEqual(self.state.snapshot()["phase"], "error")
         self.assertIn("timed out", self.state.snapshot()["message"])
 
@@ -578,6 +579,7 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
         self.claude = AsyncMock()
         self.claude.generate.return_value = "Image answer"
         self.app = Application(ResponseState(), self.claude, page_checker=self.checker)
+        self.workspace = self.app.workspace("owner")
         self.server = await serve(self.app.connection, "127.0.0.1", 0,
                                   process_request=self.app.http_request)
         self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/ws"
@@ -594,11 +596,11 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         for gate in self.gates:
             gate.set()
-        await asyncio.gather(*self.app.page_check_tasks, return_exceptions=True)
+        await asyncio.gather(*self.workspace.page_check_tasks, return_exceptions=True)
         self.server.close()
         await self.server.wait_closed()
-        if self.app.job:
-            await self.app.job
+        if self.workspace.job:
+            await self.workspace.job
 
     async def next_of(self, websocket, kind):
         while True:
@@ -618,13 +620,13 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
             await camera.send(self.photo())
             preview = await self.next_of(viewer, "image_preview")
             self.assertTrue(preview["staged"])
-            self.assertIsNone(self.app.staged_photo.page)
+            self.assertIsNone(self.workspace.staged_photo.page)
             gate.set()
             result = await self.next_of(viewer, "page_check")
             self.assertEqual(result["capture_id"], preview["capture_id"])
             self.assertTrue(result["ok"])
             self.assertEqual(len(result["corners"]), 4)
-            self.assertEqual(json.loads(json.dumps(self.app.staged_photo.page)), result)
+            self.assertEqual(json.loads(json.dumps(self.workspace.staged_photo.page)), result)
 
     async def test_reconnecting_viewer_receives_the_stored_result(self):
         async with connect(self.url + "?preview=1") as first, phone_camera(self.url) as camera:
@@ -655,7 +657,7 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
             result = await self.next_of(viewer, "page_check")
             self.assertEqual(result["capture_id"], second["capture_id"])
             first_gate.set()
-            await asyncio.gather(*self.app.page_check_tasks)
+            await asyncio.gather(*self.workspace.page_check_tasks)
             with self.assertRaises(asyncio.TimeoutError):
                 await asyncio.wait_for(self.next_of(viewer, "page_check"), 0.3)
 
@@ -670,7 +672,7 @@ class PageCheckFlowTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(logs.output, ["WARNING:accessible_ai.server:Page check failed"])
             self.assertIsNone(result["ok"])
             self.assertIsNone(result["corners"])
-            self.assertIsNotNone(self.app.staged_photo)
+            self.assertIsNotNone(self.workspace.staged_photo)
             await viewer.send(json.dumps({"type": "submit_camera",
                                           "capture_id": result["capture_id"]}))
             accepted = await self.next_of(camera, "camera_submitted")
@@ -695,6 +697,7 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
         self.gate = None
         self.result = self.CORNERS
         self.app = Application(ResponseState(), AsyncMock(), live_checker=self.checker)
+        self.workspace = self.app.workspace("owner")
         self.server = await serve(self.app.connection, "127.0.0.1", 0,
                                   process_request=self.app.http_request)
         self.url = f"ws://127.0.0.1:{self.server.sockets[0].getsockname()[1]}/ws"
@@ -712,7 +715,7 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         if self.gate is not None:
             self.gate.set()
-        await asyncio.gather(*self.app.page_check_tasks, return_exceptions=True)
+        await asyncio.gather(*self.workspace.page_check_tasks, return_exceptions=True)
         self.server.close()
         await self.server.wait_closed()
 
@@ -762,7 +765,7 @@ class LiveOutlineTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(self.calls), 1)
             self.gate.set()
             await self.next_of(viewer, "page_live")
-            await asyncio.gather(*self.app.page_check_tasks)
+            await asyncio.gather(*self.workspace.page_check_tasks)
             await camera.send(self.frame)
             await self.next_of(viewer, "page_live")
             self.assertEqual(len(self.calls), 2)
@@ -822,6 +825,7 @@ class AuthenticatedServerTests(unittest.IsolatedAsyncioTestCase):
         self.provider.generate.return_value = "Image answer"
         self.state = ResponseState()
         self.app = Application(self.state, self.provider, token=self.TOKEN)
+        self.workspace = self.app.workspace("owner")
         self.server = await serve(self.app.connection, "127.0.0.1", 0,
                                   process_request=self.app.http_request)
         self.port = self.server.sockets[0].getsockname()[1]
@@ -830,8 +834,8 @@ class AuthenticatedServerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         self.server.close()
         await self.server.wait_closed()
-        if self.app.job:
-            await self.app.job
+        if self.workspace.job:
+            await self.workspace.job
 
     async def test_missing_token_is_rejected(self):
         with self.assertRaises(InvalidStatus) as raised:
