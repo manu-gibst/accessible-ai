@@ -38,6 +38,7 @@ from unittest.mock import patch
 
 from accessible_ai.__main__ import build_app, build_parser, check_hosted, data_paths
 
+URL = "https://manu.wiphk.com"
 KEY = {"OPENROUTER_API_KEY": "sk-or-test"}
 
 
@@ -68,7 +69,7 @@ class DataPathTests(unittest.TestCase):
 
 class HostedOptionTests(unittest.TestCase):
     def test_hosted_turns_off_the_desktop(self):
-        options = parse("--hosted", "--host", "127.0.0.1")
+        options = parse("--hosted", "--host", "127.0.0.1", "--public-url", URL)
         with patch.dict(os.environ, KEY):
             check_hosted(options)
         self.assertTrue(options.no_desktop)
@@ -80,8 +81,20 @@ class HostedOptionTests(unittest.TestCase):
     def test_hosted_needs_the_openrouter_key_unless_demo(self):
         with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             with self.assertRaisesRegex(ValueError, "OPENROUTER_API_KEY"):
-                check_hosted(parse("--hosted", "--host", "127.0.0.1"))
-            check_hosted(parse("--hosted", "--host", "127.0.0.1", "--demo"))
+                check_hosted(parse("--hosted", "--host", "127.0.0.1", "--public-url", URL))
+            check_hosted(parse("--hosted", "--host", "127.0.0.1", "--public-url", URL, "--demo"))
+
+    def test_hosted_needs_a_public_url(self):
+        with patch.dict(os.environ, KEY), self.assertRaises(ValueError) as caught:
+            check_hosted(parse("--hosted", "--host", "127.0.0.1"))
+        self.assertEqual(str(caught.exception),
+                         "--hosted needs --public-url (cookie sign-in checks the page's origin).")
+
+    def test_hosted_refuses_photo_dir_and_knowledge_file(self):
+        for flag, value in (("--photo-dir", "/p"), ("--knowledge-file", "/k.json")):
+            with self.subTest(flag=flag), patch.dict(os.environ, KEY),                     self.assertRaisesRegex(ValueError, flag):
+                check_hosted(parse("--hosted", "--host", "127.0.0.1", "--public-url", URL,
+                                   flag, value))
 
     def test_without_hosted_nothing_changes(self):
         options = parse()
@@ -94,14 +107,64 @@ class HostedAppTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, KEY), \
                 patch("accessible_ai.__main__.find_codex", side_effect=AssertionError("codex")), \
                 patch("accessible_ai.__main__.find_claude", side_effect=AssertionError("claude")):
-            options = parse("--hosted", "--host", "127.0.0.1", "--data-dir", folder)
+            options = parse("--hosted", "--host", "127.0.0.1", "--public-url", URL,
+                           "--data-dir", folder)
             check_hosted(options)
             app = build_app(options)
             status = app.selector.status()
             self.assertEqual([item["id"] for item in status["providers"]], ["openrouter"])
             self.assertEqual(status["selected"], "openrouter")
             self.assertIsNone(app.chat_provider)
-            self.assertEqual(app.owner.photos.directory, Path(folder) / "photos")
-            self.assertEqual(app.owner.knowledge.path, Path(folder) / "knowledge.json")
+            self.assertEqual(app.owner.photos.directory, Path(folder) / "users" / "owner" / "photos")
+            self.assertEqual(app.owner.knowledge.path, Path(folder) / "users" / "owner" / "knowledge.json")
             self.assertEqual(app.whatsapp.path, Path(folder) / "whatsapp-recipients.json")
             self.assertEqual(app.whatsapp.auth_dir, Path(folder) / "whatsapp-auth")
+            app.accounts.close()
+
+
+class HostedAccountsTests(unittest.TestCase):
+    def hosted(self, folder):
+        options = parse("--hosted", "--host", "127.0.0.1", "--public-url", URL, "--demo",
+                        "--data-dir", folder)
+        with patch.dict(os.environ, KEY):
+            check_hosted(options)
+            return build_app(options)
+
+    def test_hosted_build_creates_accounts_and_owner_folder_and_migrates(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "photos").mkdir()
+            (Path(folder) / "photos" / "a.jpg").write_bytes(b"x")
+            app = self.hosted(folder)
+            self.assertTrue((Path(folder) / "accounts.db").exists())
+            self.assertTrue((Path(folder) / "users" / "owner" / "photos" / "a.jpg").exists())
+            self.assertFalse((Path(folder) / "photos").exists())
+            self.assertEqual(app.public_url, URL)
+            app.accounts.close()
+
+    def test_workspace_factory_builds_per_person_folders_and_rejects_bad_ids(self):
+        with tempfile.TemporaryDirectory() as folder:
+            app = self.hosted(folder)
+            person = app.accounts.create_user("Amina")["id"]
+            workspace = app.workspace(person)
+            self.assertIs(workspace.app, app)
+            self.assertEqual(workspace.photos.directory, Path(folder) / "users" / person / "photos")
+            self.assertEqual(workspace.knowledge.path,
+                             Path(folder) / "users" / person / "knowledge.json")
+            for bad in ("../owner", "owner", "ABCDEF123456", "abc"):
+                with self.subTest(bad=bad), self.assertRaises(KeyError):
+                    app.workspace_factory(bad)
+            app.accounts.close()
+
+    def test_a_corrupt_accounts_database_stops_startup(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "accounts.db").write_bytes(b"this is not a database" * 100)
+            with self.assertRaises(Exception):
+                self.hosted(folder)
+
+    def test_pc_mode_has_no_accounts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            options = parse("--demo", "--data-dir", folder)
+            app = build_app(options)
+            self.assertIsNone(app.accounts)
+            self.assertIsNone(app.workspace_factory)
+            self.assertFalse((Path(folder) / "accounts.db").exists())

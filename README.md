@@ -132,6 +132,10 @@ To run the stable connector manually instead, load `ACCESSIBLE_AI_TOKEN` into th
 
 For a demo without model calls or desktop hooks, add `--demo --no-desktop`. Keep the terminal open; Ctrl+C stops the local app and SSH connector. The Contabo launcher does not redeploy the Worker or change DNS.
 
+### People and accounts
+
+The hosted app supports several people. The owner opens `/admin` with the master token, adds a person and sends them a one-time invite link; each person gets their own photos, answers and knowledge base, and phones can be paired as cameras or revoked from the admin page. Identity comes only from the sign-in handshake; never add a message that takes a user id. Data layout and rollback are in [deploy/contabo/README.md](deploy/contabo/README.md).
+
 ### Knowledge base for camera answers
 
 Open the app page with your normal access token, select **Settings**, and upload documents or a folder. Supported formats are TXT, Markdown, PDF, and DOCX. The page sends documents in small pieces, with no fixed file-count or combined-upload-size cap; larger sets take longer to extract and use more PC memory and disk space. Uploading replaces the current knowledge base only after all files succeed; **Clear knowledge base** deletes it. The app stores extracted text only in `.runtime/knowledge.json` on this PC, so it remains available after restarting the app. The file is ignored by Git. Anyone with the hosted access token can replace or clear this shared knowledge base.

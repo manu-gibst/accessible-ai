@@ -15,8 +15,12 @@ phone -> wss://manu.wiphk.com/ws -> Cloudflare Worker
 Layout on the server:
 
 - `/opt/accessible-ai`: code and the Python virtual environment.
-- `/var/lib/accessible-ai`: all data (photos, chats, knowledge base, WhatsApp session), owner `accessible-ai`, mode 0700.
+- `/var/lib/accessible-ai`: all data, owner `accessible-ai`, mode 0700. Layout: `accounts.db` (people, phones, hashed one-time codes), `users/<id>/photos` and `users/<id>/knowledge.json` per person (the owner is `users/owner/`), plus `whatsapp-auth/` and `whatsapp-recipients.json`. Data safety: this folder has no off-server backup. Copy it elsewhere (mode 0700) before risky changes.
 - `/etc/accessible-ai/env`: `ACCESSIBLE_AI_TOKEN` and `OPENROUTER_API_KEY`, owner root, mode 0600. Template: `env.example`. Never commit or copy the real file.
+
+People and invites: the service needs `--public-url https://manu.wiphk.com` (already in the unit file). Open `https://manu.wiphk.com/admin?token=<master token>` to add a person, create an invite link (valid 7 days, one use), see each person's phones and usage, revoke a phone or a person, or delete a person (this removes `users/<id>`). The invited person opens the link on their phone and taps the button to sign in; a camera phone is paired from Settings with a 10-minute code. On the first start after this update the owner's existing `photos/` and `knowledge.json` move into `users/owner/` automatically (once; it never merges into an existing `users/owner/`). A corrupt `accounts.db` stops the service from starting; it never falls back to open access.
+
+Rollback of the multi-user update: stop the service (`systemctl stop accessible-ai`), move `users/owner/*` back to the data dir root (`mv /var/lib/accessible-ai/users/owner/* /var/lib/accessible-ai/`), redeploy the previous code to `/opt/accessible-ai` and start the service, and roll the Worker back to its previous version (`npx wrangler rollback`). Other people's data stays under `users/` and `accounts.db` is ignored by the old code.
 
 Ship the code and install (nothing is started or enabled by the install script):
 

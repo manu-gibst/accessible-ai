@@ -28,6 +28,10 @@ This Windows application turns a deliberate screen capture or phone upload into 
 
 The phone is the only camera. A camera phone (`accessible_ai/web/phone-camera.html`) connects to `/ws`, sends `{"type":"camera_register","source":"phone"}`, then streams preview frames and sends photos. Any non-viewer connection must register first or the server answers "Register as the phone camera first." A registered phone's `image` message is always staged in memory for the browser's **Submit photo** button; only submission starts AI generation. `capture_photo` adds a photo to the gallery.
 
+## Accounts
+
+Hosted mode keeps people and phones in `accounts.db` (`accounts.py`, secrets stored only as hashes) and each person's photos and knowledge base under `users/<id>/` (the owner is `users/owner/`; `migrate.py` moves the old single-user layout once). A `Workspace` holds one person's state. Identity comes only from the handshake (cookie or master token checked in `Application.identify`); never add a message that takes a user id, and never read one from a client message. PC mode has no accounts (`app.accounts is None`). `--hosted` requires `--public-url` and refuses `--photo-dir` and `--knowledge-file`.
+
 ## Development workflow
 
 1. Make focused changes with tests near the relevant module. Preserve the state machine and keyboard-hook safety behavior.

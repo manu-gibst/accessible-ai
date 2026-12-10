@@ -1,6 +1,6 @@
 import argparse
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import re
@@ -8,22 +8,26 @@ import socket
 import ssl
 from urllib.parse import urlsplit
 
+from .accounts import AccountStore
 from .claude import ClaudeChat, find_claude
 from .logs import configure_logging
 from .openai_api import OPENROUTER_KEY_VARIABLE, OpenAIAnswer
 from .pipeline import CodexAnswer, DEFAULT_MODEL, DEFAULT_PROMPT, find_codex
 from .providers import HOSTED_CHOICES, ProviderSelector
 from .knowledge import KnowledgeBase
+from .migrate import migrate_owner_data
 from .page_check import AVAILABLE as PAGE_CHECK_AVAILABLE, check_page_png, live_outline
 from .photos import PhotoStore
 from .server import Application
 from .state import ResponseState
+from .workspace import Workspace
 from .whatsapp import WhatsAppDelivery
 
 
 TOKEN_MIN_LENGTH = 16
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_-]+")
 ROOT = Path(__file__).resolve().parents[1]
+USER_ID_PATTERN = re.compile(r"[0-9a-f]{12}")
 LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 
 
@@ -32,6 +36,8 @@ class DataPaths:
     photos: Path
     knowledge: Path
     recipients: Path
+    accounts: Path
+    users: Path
     whatsapp_auth: Path | None  # None keeps the WhatsApp skill's own session folder (the PC)
 
 
@@ -41,6 +47,8 @@ def data_paths(options):
         photos=options.photo_dir or base / "photos",
         knowledge=options.knowledge_file or base / "knowledge.json",
         recipients=base / "whatsapp-recipients.json",
+        accounts=base / "accounts.db",
+        users=base / "users",
         whatsapp_auth=options.data_dir / "whatsapp-auth" if options.data_dir else None,
     )
 
@@ -54,6 +62,11 @@ def check_hosted(options):
                          "Nginx is the public entry.")
     if not options.demo and not os.environ.get(OPENROUTER_KEY_VARIABLE, "").strip():
         raise ValueError(f"--hosted needs {OPENROUTER_KEY_VARIABLE} in the environment.")
+    if not options.public_url:
+        raise ValueError("--hosted needs --public-url (cookie sign-in checks the page's origin).")
+    if options.photo_dir or options.knowledge_file:
+        raise ValueError("--photo-dir and --knowledge-file do not work with --hosted; "
+                         "each person's data lives under --data-dir/users/<id>/.")
     options.no_desktop = True
 
 
@@ -87,6 +100,13 @@ def validate_public_url(value):
 
 def build_app(options):
     paths = data_paths(options)
+    accounts = None
+    if options.hosted:
+        # A corrupt accounts.db raises here and stops startup; never fall back to open access.
+        migrate_owner_data(paths.accounts.parent)
+        accounts = AccountStore(paths.accounts)
+        owner_dir = paths.users / "owner"
+        paths = replace(paths, photos=owner_dir / "photos", knowledge=owner_dir / "knowledge.json")
     provider = CodexAnswer(options.model, options.timeout, demo=options.demo)
     chat_provider = None
     if not options.hosted:
@@ -119,7 +139,17 @@ def build_app(options):
             provider, chat_provider, apis,
             availability=lambda: {} if options.demo else
             {name: reason for name, reason in (("codex", missing(find_codex)),) if reason})
-    return Application(ResponseState(), selector, prompt=options.prompt, token=options.token,
+    holder = []
+
+    def workspace_factory(user_id):
+        if not USER_ID_PATTERN.fullmatch(user_id):
+            raise KeyError(user_id)
+        folder = users_dir / user_id
+        return Workspace(holder[0], user_id, ResponseState(), PhotoStore(folder / "photos"),
+                         KnowledgeBase(folder / "knowledge.json"))
+
+    users_dir = paths.users
+    app = Application(ResponseState(), selector, prompt=options.prompt, token=options.token,
                        knowledge=knowledge,
                        whatsapp=None if options.demo else
                        WhatsAppDelivery(paths.recipients, auth_dir=paths.whatsapp_auth),
@@ -127,7 +157,12 @@ def build_app(options):
                        page_checker=check_page_png if PAGE_CHECK_AVAILABLE else None,
                        live_checker=live_outline if PAGE_CHECK_AVAILABLE else None,
                        photos=PhotoStore(paths.photos),
-                       chat_provider=chat_provider, selector=selector)
+                       chat_provider=chat_provider, selector=selector,
+                       accounts=accounts,
+                       public_url=options.public_url if accounts is not None else None,
+                       workspace_factory=workspace_factory if accounts is not None else None)
+    holder.append(app)  # the factory needs the Application, which is built after it
+    return app
 
 
 async def run(options):
