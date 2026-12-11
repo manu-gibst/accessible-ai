@@ -29,6 +29,10 @@ export interface GalleryPhoto {
   photo_ids?: string[];
   /** On the other photos of a multi-photo chat: the first photo, which holds the chat. */
   merged_into?: string;
+  /** Follow-up questions and their answers, in order, on the photo that holds the chat. */
+  turns?: { question: string; answer: string; at: string }[];
+  /** A follow-up question the AI is still answering. */
+  pending_question?: string;
 }
 
 export interface ServerStatus {
@@ -469,6 +473,30 @@ export function useBackend() {
   );
 
   /**
+   * Asks one more question in a finished chat. Resolves true once the PC has accepted it (the
+   * photo then carries `pending_question` until the answer arrives), or false if it refused.
+   */
+  const sendFollowUp = useCallback(
+    async (id: string, text: string): Promise<boolean> => {
+      setLastError('');
+      errorRef.current = '';
+      try {
+        if (!send({ type: 'gallery_follow_up', id, text })) throw new Error('Connection lost. Try again.');
+        await waitFor(() => {
+          if (errorRef.current) throw new Error(errorRef.current);
+          const photo = photosRef.current.find((item) => item.id === id);
+          return Boolean(photo?.pending_question) || (photo?.turns?.length ?? 0) > 0;
+        }, 20_000);
+        return true;
+      } catch (error) {
+        setLastError(error instanceof Error ? error.message : String(error));
+        return false;
+      }
+    },
+    [send, waitFor]
+  );
+
+  /**
    * Adds images to the gallery as Pending photos over a short-lived viewer socket (the server
    * accepts capture_photo from viewers, so no camera registration is needed). Photos are shrunk
    * to the size the server keeps before sending.
@@ -600,6 +628,7 @@ export function useBackend() {
     removePhoto,
     finishPhoto,
     sendPhotosToAi,
+    sendFollowUp,
     uploadToGallery,
     replaceKnowledge,
     clearKnowledge,

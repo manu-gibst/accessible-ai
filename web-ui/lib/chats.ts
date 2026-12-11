@@ -34,7 +34,7 @@ export function photosToChats(
       const created = new Date(photo.created_at);
       const time = clock(created);
       const fallbackTitle = photo.photo_ids ? `${photo.photo_ids.length} photos from ${time}` : `Photo from ${time}`;
-      const processing = photo.ai_status === 'processing';
+      const processing = photo.ai_status === 'processing' || Boolean(photo.pending_question);
       const answered = photo.ai_status === 'done' && photo.answer;
       const members = (photo.photo_ids ?? [photo.id])
         .map((id) => photos.find((item) => item.id === id))
@@ -77,6 +77,16 @@ export function photosToChats(
                   timestamp: time,
                 },
               ]
+            : []),
+          ...(photo.turns ?? []).flatMap((turn, index) => {
+            const turnTime = clock(new Date(turn.at));
+            return [
+              { id: `${photo.id}-q${index}`, role: 'user' as const, content: turn.question, timestamp: turnTime },
+              { id: `${photo.id}-a${index}`, role: 'assistant' as const, content: turn.answer, timestamp: turnTime },
+            ];
+          }),
+          ...(photo.pending_question
+            ? [{ id: `${photo.id}-pending`, role: 'user' as const, content: photo.pending_question, timestamp: clock(new Date()) }]
             : []),
         ],
       };
