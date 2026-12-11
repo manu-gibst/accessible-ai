@@ -15,6 +15,7 @@ from PIL import Image
 
 
 MAX_CHAT_PHOTOS = 8
+MAX_FOLLOW_UPS = 20
 
 
 def safe_photo_error(error):
@@ -33,8 +34,9 @@ class PhotoStore:
             if item["state"] == "Processing" and item["ai_status"] == "processing":
                 item["state"] = "Pending"
                 item["ai_status"] = None
-                for key in ("photo_ids", "session_id", "merged_into"):
+                for key in ("photo_ids", "session_id", "merged_into", "turns"):
                     item.pop(key, None)
+            item.pop("pending_question", None)  # A follow-up cut short by a restart is dropped.
             item["error"] = safe_photo_error(item.get("error", ""))
             if item.get("ai_status") == "done":
                 item.setdefault("share_token", secrets.token_urlsafe(32))
@@ -76,11 +78,13 @@ class PhotoStore:
         self._save()
         return item
 
-    def processing(self, photo_id):
+    def processing(self, photo_id, session_id=None):
         item = self.get(photo_id)
         if item["state"] != "Pending":
             raise ValueError("Only pending photos can be sent to AI.")
         item.update(state="Processing", ai_status="processing", error="")
+        if session_id:
+            item["session_id"] = session_id
         self._save()
         return item
 
@@ -110,6 +114,36 @@ class PhotoStore:
         for member in self._members(item):
             member.update(state="Finished", ai_status="done", error="")
         item.setdefault("share_token", secrets.token_urlsafe(32))
+        self._save()
+        return item
+
+    def begin_follow_up(self, photo_id, question):
+        """Marks a finished chat as waiting for the answer to one more question."""
+        item = self.get(photo_id)
+        if item.get("merged_into") or item["ai_status"] != "done":
+            raise ValueError("Ask follow-up questions after the first answer is ready.")
+        if item.get("pending_question"):
+            raise ValueError("Wait for the current answer to finish.")
+        if len(item.get("turns", [])) >= MAX_FOLLOW_UPS:
+            raise ValueError(f"A chat takes at most {MAX_FOLLOW_UPS} follow-up questions. Start a new chat.")
+        item.update(pending_question=question, error="")
+        self._save()
+        return item
+
+    def complete_follow_up(self, photo_id, answer):
+        item = self.get(photo_id)
+        question = item.pop("pending_question", "")
+        item.setdefault("turns", []).append({
+            "question": question, "answer": answer,
+            "at": datetime.now(timezone.utc).isoformat()})
+        item["error"] = ""
+        self._save()
+        return item
+
+    def fail_follow_up(self, photo_id, error):
+        item = self.get(photo_id)
+        item.pop("pending_question", None)
+        item["error"] = safe_photo_error(error)
         self._save()
         return item
 

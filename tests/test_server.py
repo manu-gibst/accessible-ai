@@ -307,6 +307,71 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 publisher.cancel()
                 await asyncio.gather(publisher, return_exceptions=True)
 
+    async def test_follow_up_question_is_answered_in_the_same_chat(self):
+        chat = Mock()
+        chat.start_session.return_value = "11111111-1111-4111-8111-111111111111"
+        chat.answer = AsyncMock(return_value="First answer")
+        chat.follow_up = AsyncMock(return_value="Second answer")
+        chat.remove = Mock()
+        self.app.chat_provider = chat
+        with tempfile.TemporaryDirectory() as directory:
+            self.workspace.photos = PhotoStore(directory)
+            photo_id = self.workspace.photos.add(image_bytes())["id"]
+            publisher = asyncio.create_task(self.app.publish())
+            try:
+                async with connect(self.url + "?preview=1") as viewer:
+                    await viewer.recv()
+                    await viewer.recv()
+
+                    async def wait(check):
+                        while True:
+                            gallery = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                            if gallery.get("type") == "gallery_list" and check(gallery["photos"][0]):
+                                return gallery["photos"][0]
+
+                    await viewer.send(json.dumps({"type": "gallery_like", "id": photo_id}))
+                    await wait(lambda item: item["ai_status"] == "done")
+                    await viewer.send(json.dumps({"type": "gallery_follow_up", "id": photo_id,
+                                                  "text": "  Why?  "}))
+                    photo = await wait(lambda item: bool(item.get("turns")))
+                    self.assertEqual(photo["turns"][0]["question"], "Why?")
+                    self.assertEqual(photo["turns"][0]["answer"], "Second answer")
+                    self.assertNotIn("pending_question", photo)
+                    args = chat.follow_up.await_args.args
+                    self.assertEqual(args[0], photo_id)
+                    self.assertEqual(args[1], "11111111-1111-4111-8111-111111111111")
+                    self.assertEqual(len(args[2]), 1)
+                    self.assertEqual(args[4], "First answer")
+                    self.assertEqual(args[5], [])
+                    self.assertEqual(args[6], "Why?")
+                    # A second question carries the first exchange.
+                    await viewer.send(json.dumps({"type": "gallery_follow_up", "id": photo_id,
+                                                  "text": "And?"}))
+                    await wait(lambda item: len(item.get("turns", [])) == 2)
+                    self.assertEqual(chat.follow_up.await_args.args[5][0]["answer"], "Second answer")
+                    # Empty text and unanswered photos are refused.
+                    await viewer.send(json.dumps({"type": "gallery_follow_up", "id": photo_id, "text": " "}))
+                    while json.loads(await asyncio.wait_for(viewer.recv(), 3)).get("type") != "error":
+                        pass
+            finally:
+                publisher.cancel()
+                await asyncio.gather(publisher, return_exceptions=True)
+
+    async def test_follow_up_without_a_chat_provider_or_answer_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.workspace.photos = PhotoStore(directory)
+            photo_id = self.workspace.photos.add(image_bytes())["id"]
+            async with connect(self.url + "?preview=1") as viewer:
+                await viewer.recv()
+                await viewer.recv()
+                await viewer.send(json.dumps({"type": "gallery_follow_up", "id": photo_id, "text": "Why?"}))
+                while True:
+                    message = json.loads(await asyncio.wait_for(viewer.recv(), 3))
+                    if message.get("type") == "error":
+                        break
+            self.assertIn("Claude Code", message["message"])
+            self.assertEqual(self.workspace.state.snapshot()["phase"], "idle")
+
     async def test_several_photos_without_claude_chats_are_refused(self):
         with tempfile.TemporaryDirectory() as directory:
             self.workspace.photos = PhotoStore(directory)

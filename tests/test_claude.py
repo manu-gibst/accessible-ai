@@ -105,3 +105,31 @@ class ClaudeChatTests(unittest.IsolatedAsyncioTestCase):
             await self.run_answer(directory, [b"one"])
             ClaudeChat(directory).remove(self.CHAT)
             self.assertFalse((Path(directory) / self.CHAT).exists())
+
+
+class ClaudeFollowUpTests(unittest.IsolatedAsyncioTestCase):
+    SESSION = ClaudeChatTests.SESSION
+    CHAT = ClaudeChatTests.CHAT
+
+    async def test_follow_up_resumes_the_same_session_in_the_chat_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            (Path(directory) / self.CHAT).mkdir()
+            process = Mock(returncode=0)
+            process.communicate = AsyncMock(return_value=(json.dumps({"result": "More"}).encode(), b""))
+            chat = ClaudeChat(directory)
+            with patch("accessible_ai.claude.find_claude", return_value=["claude.exe"]), patch(
+                    "asyncio.create_subprocess_exec", new=AsyncMock(return_value=process)) as spawn:
+                answer = await chat.follow_up(self.CHAT, self.SESSION, [b"x"], "", "First", [], "Why?")
+            self.assertEqual(answer, "More")
+            command = spawn.call_args.args
+            self.assertEqual(command[command.index("--resume") + 1], self.SESSION)
+            self.assertEqual(spawn.call_args.kwargs["cwd"], str(Path(directory) / self.CHAT))
+            self.assertEqual(process.communicate.call_args.args[0].decode(), "Why?")
+
+    async def test_follow_up_needs_a_valid_session_and_a_surviving_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            chat = ClaudeChat(directory)
+            with self.assertRaises(ValueError):
+                await chat.follow_up(self.CHAT, None, [], "", "A", [], "Why?")
+            with self.assertRaises(RuntimeError):
+                await chat.follow_up(self.CHAT, self.SESSION, [], "", "A", [], "Why?")

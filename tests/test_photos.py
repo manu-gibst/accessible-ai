@@ -137,3 +137,67 @@ class PhotoGroupTests(unittest.TestCase):
             store.processing(ids[1])
             with self.assertRaises(ValueError):
                 store.processing_group(ids[:2], "x")
+
+
+class FollowUpTests(unittest.TestCase):
+    def done(self, directory):
+        store = PhotoStore(directory)
+        photo_id = store.add(image_bytes())["id"]
+        store.processing(photo_id, "11111111-1111-4111-8111-111111111111")
+        store.complete_ai(photo_id, "First")
+        return store, photo_id
+
+    def test_follow_up_is_stored_in_order_and_survives_restart(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, photo_id = self.done(directory)
+            self.assertEqual(store.get(photo_id)["session_id"], "11111111-1111-4111-8111-111111111111")
+            store.begin_follow_up(photo_id, "Why?")
+            self.assertEqual(store.get(photo_id)["pending_question"], "Why?")
+            with self.assertRaises(ValueError):
+                store.begin_follow_up(photo_id, "And?")
+            store.complete_follow_up(photo_id, "Because")
+            store.begin_follow_up(photo_id, "Next?")
+            store.complete_follow_up(photo_id, "Then")
+            turns = PhotoStore(directory).get(photo_id)["turns"]
+            self.assertEqual([(t["question"], t["answer"]) for t in turns],
+                             [("Why?", "Because"), ("Next?", "Then")])
+            self.assertNotIn("pending_question", PhotoStore(directory).get(photo_id))
+
+    def test_unanswered_chat_and_member_photos_refuse_follow_ups(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store = PhotoStore(directory)
+            ids = [store.add(image_bytes())["id"] for _ in range(2)]
+            with self.assertRaises(ValueError):
+                store.begin_follow_up(ids[0], "Why?")
+            store.processing_group(ids, "11111111-1111-4111-8111-111111111111")
+            store.complete_ai(ids[0], "Both")
+            with self.assertRaises(ValueError):
+                store.begin_follow_up(ids[1], "Why?")
+            store.begin_follow_up(ids[0], "Why?")
+
+    def test_failed_follow_up_keeps_the_answer_and_records_the_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, photo_id = self.done(directory)
+            store.begin_follow_up(photo_id, "Why?")
+            store.fail_follow_up(photo_id, "Boom")
+            item = store.get(photo_id)
+            self.assertEqual((item["answer"], item["error"], item.get("turns")), ("First", "Boom", None))
+            self.assertNotIn("pending_question", item)
+
+    def test_restart_mid_follow_up_drops_only_the_pending_question(self):
+        with tempfile.TemporaryDirectory() as directory:
+            store, photo_id = self.done(directory)
+            store.begin_follow_up(photo_id, "Why?")
+            item = PhotoStore(directory).get(photo_id)
+            self.assertEqual((item["ai_status"], item["answer"]), ("done", "First"))
+            self.assertNotIn("pending_question", item)
+
+    def test_follow_ups_are_limited(self):
+        from accessible_ai.photos import MAX_FOLLOW_UPS
+        with tempfile.TemporaryDirectory() as directory:
+            store, photo_id = self.done(directory)
+            for number in range(MAX_FOLLOW_UPS):
+                store.begin_follow_up(photo_id, f"Q{number}")
+                store.complete_follow_up(photo_id, "A")
+            with self.assertRaises(ValueError):
+                store.begin_follow_up(photo_id, "One more")

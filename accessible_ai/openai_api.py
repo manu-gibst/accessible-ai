@@ -56,12 +56,15 @@ class OpenAIAnswer:
                    OPENROUTER_KEY_VARIABLE, "OpenRouter", OPENROUTER_MAX_TOKENS)
 
     def _request(self, images, prompt):
+        content = [{"type": "text", "text": prompt or DEFAULT_PROMPT}]
+        content += [{"type": "image_url", "image_url": {"url": data_uri(image)}} for image in images]
+        return self._post([{"role": "user", "content": content}])
+
+    def _post(self, messages):
         key = self.api_key()
         if not key:
             raise RuntimeError(f"{self.name} needs {self.key_variable} set on the PC.")
-        content = [{"type": "text", "text": prompt or DEFAULT_PROMPT}]
-        content += [{"type": "image_url", "image_url": {"url": data_uri(image)}} for image in images]
-        payload = {"model": self.model, "messages": [{"role": "user", "content": content}]}
+        payload = {"model": self.model, "messages": messages}
         if self.max_tokens:
             payload["max_tokens"] = self.max_tokens
         body = json.dumps(payload)
@@ -110,6 +113,21 @@ class OpenAIAnswer:
             prompt = (f"{len(images)} images are attached, in order. Treat them as one set.\n"
                       f"{prompt or DEFAULT_PROMPT}")
         return await self._ask(images, prompt)
+
+    async def follow_up(self, chat_id, session_id, images, first_prompt, first_answer, turns,
+                        question):
+        """Answers one more question. The API keeps no session, so the whole chat is replayed."""
+        if self.demo:
+            return DEMO_CHAT_ANSWER
+        content = [{"type": "text", "text": first_prompt or DEFAULT_PROMPT}]
+        content += [{"type": "image_url", "image_url": {"url": data_uri(image)}} for image in images]
+        messages = [{"role": "user", "content": content},
+                    {"role": "assistant", "content": first_answer}]
+        for turn in turns:
+            messages += [{"role": "user", "content": turn["question"]},
+                         {"role": "assistant", "content": turn["answer"]}]
+        messages.append({"role": "user", "content": question})
+        return await asyncio.wait_for(asyncio.to_thread(self._post, messages), self.timeout + 5)
 
     def remove(self, chat_id):
         """Nothing is stored for an OpenAI chat."""

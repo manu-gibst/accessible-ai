@@ -50,6 +50,20 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(urls[0].startswith("data:image/jpeg;base64,"))
         self.assertTrue(urls[1].startswith("data:image/png;base64,"))
 
+    async def test_follow_up_replays_the_chat_in_order(self):
+        turns = [{"question": "Why?", "answer": "Because"}]
+        with patch("urllib.request.urlopen", return_value=reply("Then")) as opened:
+            answer = await OpenAIAnswer("m").follow_up(
+                "c", "s", [b"png1"], "Solve it", "First", turns, "And then?")
+        self.assertEqual(answer, "Then")
+        messages = json.loads(opened.call_args.args[0].data)["messages"]
+        self.assertEqual([m["role"] for m in messages],
+                         ["user", "assistant", "user", "assistant", "user"])
+        self.assertEqual(messages[0]["content"][0]["text"], "Solve it")
+        self.assertEqual(messages[0]["content"][1]["type"], "image_url")
+        self.assertEqual([m["content"] for m in messages[1:]],
+                         ["First", "Why?", "Because", "And then?"])
+
     async def test_http_error_is_reported_without_the_key(self):
         error = urllib.error.HTTPError("u", 401, "no", {}, io.BytesIO(
             json.dumps({"error": {"message": f"Bad key {SECRET}"}}).encode()))
