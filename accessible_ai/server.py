@@ -18,7 +18,7 @@ from websockets.http11 import Response
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 
-from .accounts import INVITE_TTL, OWNER_ID, AccountError
+from .accounts import OWNER_ID, AccountError
 from .pipeline import DEFAULT_PROMPT
 from .images import MAX_IMAGE_BYTES, MAX_PIXELS, StagedPhoto, normalize_image, preview_jpeg  # noqa: F401 (re-exported)
 from .knowledge import KnowledgeBase
@@ -321,7 +321,7 @@ class Application:
         code = self.accounts.new_invite(user_id)
         await websocket.send(json.dumps({
             "type": "admin_invite", "user_id": user_id, "name": name,
-            "path": f"/join/{code}", "expires_in": INVITE_TTL,
+            "path": f"/join/{code}",
         }))
 
     def http_request(self, connection, request):
@@ -333,7 +333,7 @@ class Application:
                     connection.aai_join = self.accounts.redeem(code)
                 except AccountError:
                     return connection.respond(
-                        HTTPStatus.GONE, "This link has expired or was already used.\n")
+                        HTTPStatus.GONE, "This link no longer works.\n")
                 return None
             identity = self.identify(request)
             if isinstance(identity, HTTPStatus):

@@ -256,7 +256,7 @@ class MultiUserTests(unittest.TestCase):
         _, again = self.new_page()
         again.goto(pairing)
         again.get_by_role("button", name="Connect this phone as the camera").click()
-        expect(again.get_by_role("status")).to_contain_text("expired or was already used")
+        expect(again.get_by_role("status")).to_contain_text("This link no longer works")
 
         # --- admin revokes Ben; Ben is cut off, Amina is not ---
         admin.on("dialog", lambda dialog: dialog.accept())
@@ -275,12 +275,12 @@ class MultiUserTests(unittest.TestCase):
         reload.goto(self.origin + "/")
         self.assertEqual(reload.evaluate(WS_OPEN, "/ws?preview=1"), "closed")
 
-        # --- an already used join link says it expired; a plain load never uses a link up ---
+        # --- a revoked person's join link no longer works; a plain load never uses a link up ---
         late_context, late = self.new_page()
         late.goto(ben_link)
         expect(late.get_by_role("button", name="Open Accessible AI")).to_be_enabled()
         late.get_by_role("button", name="Open Accessible AI").click()
-        expect(late.get_by_role("status")).to_contain_text("expired or was already used")
+        expect(late.get_by_role("status")).to_contain_text("This link no longer works")
         self.assertEqual(late_context.cookies(), [])
         cara_link = self.add_person(admin, "Cara")
         _, peek = self.new_page()

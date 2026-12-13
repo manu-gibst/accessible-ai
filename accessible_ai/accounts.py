@@ -1,4 +1,8 @@
-"""People, phones and one-time codes for the hosted app. Secrets are stored only as hashes."""
+"""People, phones and sign-in codes for the hosted app. Secrets are stored only as hashes.
+
+An invite code never expires and can be used again and again; it stops working when the person
+is revoked or a newer invite replaces it. A camera pairing code works once within PAIRING_TTL.
+"""
 
 from dataclasses import dataclass
 import hashlib
@@ -10,7 +14,6 @@ import threading
 import time
 
 OWNER_ID = "owner"
-INVITE_TTL = 7 * 24 * 3600
 PAIRING_TTL = 600
 DEVICE_IDLE_LIMIT = 180 * 24 * 3600
 TOUCH_INTERVAL = 600
@@ -98,36 +101,43 @@ class AccountStore:
         with self.lock:
             return [r["id"] for r in self.db.execute("SELECT id FROM users")]
 
-    def _new_code(self, kind, user_id, ttl):
+    def _new_code(self, kind, user_id, expires_at):
         with self.lock:
             self._active_user(user_id)
             secret = secrets.token_urlsafe(32)
             self.db.execute("INSERT INTO codes(hash, kind, user_id, expires_at) VALUES(?,?,?,?)",
-                            (digest(secret), kind, user_id, self.clock() + ttl))
+                            (digest(secret), kind, user_id, expires_at))
             return secret
 
     def new_invite(self, user_id):
-        return self._new_code("invite", user_id, INVITE_TTL)
+        """A reusable invite with no expiry. Any older invite for this person stops working."""
+        with self.lock:
+            self._active_user(user_id)
+            self.db.execute(
+                "UPDATE codes SET used_at=? WHERE user_id=? AND kind='invite' AND used_at IS NULL",
+                (self.clock(), user_id))
+            return self._new_code("invite", user_id, 0)  # expires_at is ignored for invites
 
     def new_pairing(self, user_id):
-        return self._new_code("pair", user_id, PAIRING_TTL)
+        return self._new_code("pair", user_id, self.clock() + PAIRING_TTL)
 
     def redeem(self, secret):
-        """Use a one-time code. Returns (device secret, Device). Raises AccountError."""
-        failure = AccountError("This link has expired or was already used.")
+        """Sign a new phone in with a code. Returns (device secret, Device). Raises AccountError."""
+        failure = AccountError("This link no longer works.")
         if not isinstance(secret, str) or not secret:
             raise failure
         now = self.clock()
         with self.lock:
-            row = self.db.execute("SELECT kind, user_id FROM codes WHERE hash=?",
+            row = self.db.execute("SELECT kind, user_id, used_at FROM codes WHERE hash=?",
                                   (digest(secret),)).fetchone()
-            if row is None:
+            if row is None or row["used_at"] is not None:
                 raise failure
-            claimed = self.db.execute(
-                "UPDATE codes SET used_at=? WHERE hash=? AND used_at IS NULL AND expires_at>?",
-                (now, digest(secret), now)).rowcount
-            if claimed != 1:
-                raise failure
+            if row["kind"] == "pair":
+                claimed = self.db.execute(
+                    "UPDATE codes SET used_at=? WHERE hash=? AND used_at IS NULL AND expires_at>?",
+                    (now, digest(secret), now)).rowcount
+                if claimed != 1:
+                    raise failure
             try:
                 self._active_user(row["user_id"])
             except AccountError:

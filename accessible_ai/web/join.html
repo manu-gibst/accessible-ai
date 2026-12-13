@@ -10,7 +10,7 @@ button:focus-visible{outline:4px solid #171717;outline-offset:3px}
 button:disabled{opacity:.6}#msg{margin-top:16px;min-height:1.5em}.bad{color:#b00020}
 </style></head><body><main>
 <h1 id="title">Join Accessible AI</h1>
-<p id="lead">Tap the button to connect this phone. This link works once.</p>
+<p id="lead">Tap the button to connect this phone.</p>
 <button id="go" type="button">Open Accessible AI</button>
 <p id="msg" role="status" aria-live="polite"></p>
 </main>
@@ -20,6 +20,7 @@ button:disabled{opacity:.6}#msg{margin-top:16px;min-height:1.5em}.bad{color:#b00
   var kind = parts[0], code = parts[1] || '';
   var camera = kind === 'pair';
   if (camera) {
+    document.getElementById('lead').textContent = 'Tap the button to connect this phone. This link works once.';
     document.getElementById('title').textContent = 'Use this phone as the camera';
     document.getElementById('go').textContent = 'Connect this phone as the camera';
   }
@@ -35,7 +36,7 @@ button:disabled{opacity:.6}#msg{margin-top:16px;min-height:1.5em}.bad{color:#b00
       if (joined) location.replace(camera ? '/phone-camera.html' : '/');
     };
     socket.onclose = function () {
-      if (!joined) fail('This link has expired or was already used. Ask the owner for a new one.');
+      if (!joined) fail('This link no longer works. Ask the owner for a new one.');
     };
   });
 })();

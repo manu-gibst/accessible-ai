@@ -57,7 +57,7 @@ class AdminTests(HostedCase):
         invite = await next_message(admin, "admin_invite")
         users = await next_message(admin, "admin_users")
         self.assertEqual(invite["name"], "Chidi")
-        self.assertEqual(invite["expires_in"], 604800)
+        self.assertNotIn("expires_in", invite)  # invites do not expire
         self.assertTrue(invite["path"].startswith("/join/"))
         self.assertIn(invite["user_id"], [user["id"] for user in users["users"]])
         secret, device = self.accounts.redeem(invite["path"].removeprefix("/join/"))

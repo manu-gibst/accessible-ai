@@ -131,7 +131,7 @@ class HandshakeTests(HostedCase):
         async with connect(f"{self.base}?token={MASTER}") as camera:
             self.assertEqual(json.loads(await camera.recv())["type"], "status")
 
-    async def test_invite_redeems_once_over_websocket_and_sets_cookie_attributes(self):
+    async def test_invite_redeems_over_websocket_and_sets_cookie_attributes(self):
         invite = self.accounts.new_invite(self.a["id"])
         async with connect(f"{self.base}?join={invite}") as ws:
             self.assertEqual(json.loads(await ws.recv()), {"type": "joined", "role": "viewer"})
@@ -142,11 +142,14 @@ class HandshakeTests(HostedCase):
             self.assertIn(part, cookie)
         device = self.accounts.authenticate(cookie_secret(cookie))
         self.assertEqual((device.user_id, device.role), (self.a["id"], "viewer"))
+        async with connect(f"{self.base}?join={invite}") as again:  # the invite stays valid
+            self.assertEqual(json.loads(await again.recv()), {"type": "joined", "role": "viewer"})
+        self.accounts.new_invite(self.a["id"])  # replaces it
         self.assertEqual(await self.status_of(f"{self.base}?join={invite}"), 410)
         with self.assertRaises(InvalidStatus) as caught:
             async with connect(f"{self.base}?join={invite}"):
                 pass
-        self.assertEqual(caught.exception.response.body, b"This link has expired or was already used.\n")
+        self.assertEqual(caught.exception.response.body, b"This link no longer works.\n")
 
     async def test_a_plain_get_of_the_join_page_does_not_consume_the_invite(self):
         invite = self.accounts.new_invite(self.a["id"])

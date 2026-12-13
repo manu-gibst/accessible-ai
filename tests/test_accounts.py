@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from accessible_ai.accounts import (
-    OWNER_ID, INVITE_TTL, PAIRING_TTL, AccountError, AccountStore,
+    OWNER_ID, PAIRING_TTL, AccountError, AccountStore,
 )
 
 
@@ -43,14 +43,35 @@ class AccountStoreTests(unittest.TestCase):
         self.assertEqual(user["name"], "Amina")
         self.assertEqual(len(user["id"]), 12)
 
-    def test_invite_redeems_once_and_makes_a_viewer_device(self):
+    def test_invite_is_reusable_and_makes_a_viewer_device_each_time(self):
         user = self.store.create_user("Amina")
         invite = self.store.new_invite(user["id"])
         secret, device = self.store.redeem(invite)
         self.assertEqual((device.user_id, device.role), (user["id"], "viewer"))
         self.assertEqual(self.store.authenticate(secret), device)
+        again, other = self.store.redeem(invite)
+        self.assertEqual((other.user_id, other.role), (user["id"], "viewer"))
+        self.assertNotEqual(other.id, device.id)
+        self.assertEqual(self.store.authenticate(secret), device)
+
+    def test_pairing_redeems_once(self):
+        user = self.store.create_user("Amina")
+        pairing = self.store.new_pairing(user["id"])
+        self.store.redeem(pairing)
         with self.assertRaises(AccountError):
-            self.store.redeem(invite)
+            self.store.redeem(pairing)
+
+    def test_a_new_invite_replaces_the_old_one(self):
+        user = self.store.create_user("Amina")
+        old = self.store.new_invite(user["id"])
+        secret, _ = self.store.redeem(old)
+        pairing = self.store.new_pairing(user["id"])
+        new = self.store.new_invite(user["id"])
+        with self.assertRaises(AccountError):
+            self.store.redeem(old)
+        self.assertIsNotNone(self.store.authenticate(secret))  # signed-in phones stay signed in
+        self.store.redeem(new)
+        self.store.redeem(pairing)  # pairing codes are not touched
 
     def test_pairing_makes_a_camera_device_for_the_same_user(self):
         user = self.store.create_user("Amina")
@@ -64,11 +85,9 @@ class AccountStoreTests(unittest.TestCase):
         self.clock.now += PAIRING_TTL + 1
         with self.assertRaises(AccountError):
             self.store.redeem(pairing)
-        self.store.redeem(invite)  # an invite lasts 7 days
-        late = self.store.new_invite(user["id"])
-        self.clock.now += INVITE_TTL + 1
-        with self.assertRaises(AccountError):
-            self.store.redeem(late)
+        self.clock.now += 10 * 365 * 24 * 3600
+        self.store.redeem(invite)  # an invite never expires
+        self.store.redeem(invite)
 
     def test_secrets_are_stored_only_as_hashes(self):
         user = self.store.create_user("Amina")
