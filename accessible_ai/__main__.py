@@ -89,7 +89,8 @@ async def run(options):
                       page_checker=check_page_png if PAGE_CHECK_AVAILABLE else None,
                       live_checker=live_outline if PAGE_CHECK_AVAILABLE else None,
                       photos=PhotoStore(photo_directory),
-                      chat_provider=chat_provider, selector=selector)
+                      chat_provider=chat_provider, selector=selector,
+                      describer=apis["openrouter"])  # reads uploaded lecture slides
     desktop = None
     context = None
     if options.cert:

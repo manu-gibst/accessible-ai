@@ -56,7 +56,10 @@ class ProviderSelector:
             "claude": answers.claude.ask,
             **{name: api.ask for name, api in self.apis.items()},
         }[choice]
-        return await answers.generate(image, prompt, knowledge, ask=ask)
+        # Codex (and the automatic chain) take one picture; slides go in as descriptions only.
+        ask_images = {"claude": answers.claude.ask_images,
+                      **{name: api.ask_images for name, api in self.apis.items()}}.get(choice)
+        return await answers.generate(image, prompt, knowledge, ask=ask, ask_images=ask_images)
 
     def chat_provider(self):
         """Backend for gallery chats, or None when the choice has no chat support (Codex)."""

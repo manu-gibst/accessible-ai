@@ -72,22 +72,34 @@ class Claude:
         return await self.ask(image, prompt)
 
     async def ask(self, image, prompt):
+        return await self.ask_images([image], prompt)
+
+    async def ask_images(self, images, prompt):
+        """One Claude Code request that reads every picture, in order."""
         command = find_claude()
         with tempfile.TemporaryDirectory(prefix="accessible-ai-") as directory:
-            image_path = Path(directory) / "input.png"
-            image_path.write_bytes(image)
+            paths = []
+            for number, image in enumerate(images, 1):
+                path = Path(directory) / ("input.png" if len(images) == 1 else f"input-{number}.png")
+                path.write_bytes(image)
+                paths.append(path.as_posix())
             command += [
                 "-p", "--output-format", "json", "--tools", "Read",
                 "--allowedTools", "Read", "--strict-mcp-config",
                 "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "",
                 "--settings", '{"disableAllHooks":true}', "--disable-slash-commands",
-                "--no-session-persistence", "--max-turns", "4",
+                "--no-session-persistence", "--max-turns", str(3 + len(paths)),
             ]
             if self.model:
                 command += ["--model", self.model]
             if self.effort:
                 command += ["--effort", self.effort]
-            instruction = f"Read the image at {image_path.as_posix()} using the Read tool.\n{prompt or DEFAULT_PROMPT}"
+            if len(paths) == 1:
+                reading = f"Read the image at {paths[0]} using the Read tool."
+            else:
+                reading = (f"Read all {len(paths)} images using the Read tool, in this order: "
+                           + ", ".join(paths) + ".")
+            instruction = f"{reading}\n{prompt or DEFAULT_PROMPT}"
             return await run_claude(command, directory, instruction, self.timeout)
 
 

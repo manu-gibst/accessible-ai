@@ -8,7 +8,8 @@ This Windows application turns a deliberate screen capture or phone upload into 
 
 - `accessible_ai/__main__.py`: CLI options, startup, desktop integration, and provider selection.
 - `accessible_ai/pipeline.py`: model ID, Codex CLI subprocess, answer generation, and the Codex→Claude fallback.
-- `accessible_ai/knowledge.py`: uploaded document extraction and local retrieval.
+- `accessible_ai/knowledge.py`: uploaded document extraction, local retrieval, and `knowledge_context()`, the one place both answer paths (`pipeline.py` and `server.answer_chat`) get knowledge material from.
+- `accessible_ai/slides.py`: landscape PDFs become lecture slide decks. It renders pages, merges animation builds, has OpenRouter's vision model describe slides into records at upload, and groups them into topics. The server runs this as a background job (`knowledge_progress` messages). Tests use a fake describer; never call the real model from tests.
 - `accessible_ai/providers.py`, `openai_api.py`: live provider choice (`auto`/`codex`/`claude`/`openrouter`, in memory, set by the `provider_set` WebSocket message) and the OpenRouter adapter (`openrouter` reads `OPENROUTER_API_KEY`, defaults to `qwen/qwen4-max`, and caps answers at 8,192 tokens; never log a key or image bytes). A pinned provider never falls back.
 - `accessible_ai/claude.py`: Claude Code CLI adapter used as the fallback provider (read-only `Read` tool, temp directory).
 - `accessible_ai/server.py`: image normalization, WebSocket/HTTP service, and generation job.

@@ -399,12 +399,15 @@ export function SettingsView({
             </h2>
             <p className="mt-1 text-sm text-[#CBD5E1] sm:text-base">
               Upload TXT, Markdown, PDF, or DOCX files for AI to reference when answering photos.
-              Each upload replaces the whole collection, and Clear removes all of it. The extracted text stays on the PC.
+              Landscape PDFs are treated as lecture slides: OpenRouter&apos;s vision model reads every slide,
+              which can take a few minutes. Each upload replaces the whole collection, and Clear removes
+              all of it. The extracted text and slide pictures stay on the PC.
             </p>
           </div>
           <span className="font-[family-name:var(--font-mono)] text-xs text-[#94A3B8] tabular-nums">
             {knowledge.documents.length} {knowledge.documents.length === 1 ? 'file' : 'files'}
             {knowledge.documents.length > 0 ? ` · ${knowledge.excerpts} excerpts` : ''}
+            {knowledge.slides > 0 ? ` · ${knowledge.slides} slides` : ''}
           </span>
         </div>
 

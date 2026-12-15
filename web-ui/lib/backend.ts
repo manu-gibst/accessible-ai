@@ -35,6 +35,8 @@ export interface KnowledgeStatus {
   loaded: boolean;
   documents: string[];
   excerpts: number;
+  /** Lecture slides read by the vision model (landscape PDFs become slide decks). */
+  slides: number;
 }
 
 export interface WhatsAppState {
@@ -132,6 +134,7 @@ export function useBackend() {
     loaded: false,
     documents: [],
     excerpts: 0,
+    slides: 0,
   });
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [whatsapp, setWhatsapp] = useState<WhatsAppState>({
@@ -151,6 +154,7 @@ export function useBackend() {
   const providerSocketRef = useRef<WebSocket | null>(null);
   const whatsappSocketRef = useRef<WebSocket | null>(null);
   const waiterRef = useRef<Waiter | null>(null);
+  const knowledgeProgressRef = useRef<((text: string) => void) | null>(null);
   const photosRef = useRef<GalleryPhoto[]>([]);
   const statusRef = useRef<ServerStatus | null>(null);
   const modeRef = useRef<BackendMode>('desktop');
@@ -232,13 +236,24 @@ export function useBackend() {
             setPageLive({ source: message.source, corners: message.corners, at: Date.now() });
             break;
           case 'knowledge_status':
-            setKnowledge({ loaded: true, documents: message.documents, excerpts: message.excerpts });
+            setKnowledge({
+              loaded: true,
+              documents: message.documents,
+              excerpts: message.excerpts,
+              slides: message.slides ?? 0,
+            });
             setKnowledgeBusy(false);
             if (waiterRef.current?.expectedType === 'knowledge_status') {
               const waiter = waiterRef.current;
               waiterRef.current = null;
               waiter.resolve();
             }
+            break;
+          case 'knowledge_progress':
+            knowledgeProgressRef.current?.(
+              `Reading lecture slides with AI (deck ${message.deck} of ${message.decks}, ${message.document}): ` +
+                `${message.done} of ${message.total} slides`
+            );
             break;
           case 'knowledge_ack':
             if (waiterRef.current?.expectedType === 'knowledge_ack') {
@@ -487,8 +502,12 @@ export function useBackend() {
           }
           await requestKnowledge({ type: 'knowledge_file_end' }, 'knowledge_ack');
         }
+        // Slide decks are read by a vision model now, which can take minutes for a course.
+        onProgress('Processing documents...');
+        knowledgeProgressRef.current = onProgress;
         await requestKnowledge({ type: 'knowledge_commit' }, 'knowledge_status');
       } finally {
+        knowledgeProgressRef.current = null;
         setKnowledgeBusy(false);
       }
     },
