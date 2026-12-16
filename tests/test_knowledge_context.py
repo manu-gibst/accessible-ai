@@ -18,7 +18,9 @@ def knowledge_base(documents=()):
          "keywords": ["evacuation"], "synonyms": ["fire drill"], "questions": [],
          "text": "Leave by the nearest exit.", "transcribed": False}])
     base = KnowledgeBase()
-    base.replace_extracted(list(documents), [deck], [reference], {1: {2: b"\xff\xd8slide2"}})
+    slides = base.new_slides()
+    slides.write("1-2.jpg", b"\xff\xd8slide2")
+    base.replace_extracted(list(documents), [deck], [reference], slides)
     return base
 
 

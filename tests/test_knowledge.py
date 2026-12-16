@@ -81,8 +81,10 @@ class KnowledgeTests(unittest.TestCase):
 import hashlib
 import json as json_module
 from PIL import Image
+from unittest import mock
 from unittest.mock import AsyncMock
 
+from accessible_ai import knowledge as knowledge_module
 from accessible_ai.knowledge import KnowledgeUpload, knowledge_bytes
 from accessible_ai.packs import PackError
 
@@ -101,8 +103,8 @@ def pack_for(raw, path="COMP/l4.pdf"):
                                          {"slide": 2, "title": "Momentum"}]}]}).encode()
 
 
-def collect(files):
-    upload = KnowledgeUpload()
+def collect(files, folder=None):
+    upload = KnowledgeUpload(folder)
     for name, raw in files.items():
         upload.begin_file(name)
         upload.append(base64.b64encode(raw).decode())
@@ -137,6 +139,74 @@ class PackUploadTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(PackError, "no records"):
             await collect({"l9.pdf": slide_pdf()}).commit(base)
         self.assertEqual(base.status()["documents"], ["keep.md"])
+
+    async def pack_base(self, directory):
+        """A path-backed Knowledge Base holding one uploaded pack; returns (base, old slide folder)."""
+        raw = slide_pdf()
+        base = KnowledgeBase(Path(directory) / "knowledge.json")
+        await collect({"Uni/knowledge-pack.json": pack_for(raw), "Uni/COMP/l4.pdf": raw},
+                      directory).commit(base)
+        return base, base.snapshot.decks[0]["folder"]
+
+    def assert_untouched(self, directory, base, old_folder):
+        self.assertEqual(list(Path(directory).glob(".knowledge-upload-*")), [])
+        self.assertEqual([child.name for child in (Path(directory) / "knowledge-slides").iterdir()],
+                         [old_folder])
+        self.assertEqual(KnowledgeBase(base.path).snapshot.decks[0]["folder"], old_folder)
+        self.assertEqual(base.status()["slides"], 2)
+
+    async def test_files_are_spooled_in_the_workspace_folder_and_removed_after_commit(self):
+        raw = slide_pdf()
+        with tempfile.TemporaryDirectory() as directory:
+            base = KnowledgeBase(Path(directory) / "knowledge.json")
+            upload_ = collect({"Uni/knowledge-pack.json": pack_for(raw), "Uni/COMP/l4.pdf": raw}, directory)
+            spools = list(Path(directory).glob(".knowledge-upload-*"))
+            self.assertEqual(len(spools), 1)
+            self.assertIn(raw, [path.read_bytes() for path in spools[0].iterdir()])
+            await upload_.commit(base)
+            self.assertFalse(spools[0].exists())
+
+    async def test_refused_upload_leaves_no_spool_and_no_new_slide_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, old_folder = await self.pack_base(directory)
+            raw = slide_pdf(3)
+            with self.assertRaisesRegex(PackError, "changed after the pack was built"):
+                await collect({"Uni/knowledge-pack.json": pack_for(slide_pdf()), "Uni/COMP/l4.pdf": raw},
+                              directory).commit(base)
+            self.assert_untouched(directory, base, old_folder)
+
+    async def test_failing_render_leaves_no_spool_and_no_new_slide_folder(self):
+        def broken(raw, numbers):
+            yield numbers[0], b"\xff\xd8first"
+            raise RuntimeError(r"C:\server\path failed")
+
+        with tempfile.TemporaryDirectory() as directory:
+            base, old_folder = await self.pack_base(directory)
+            raw = slide_pdf()
+            with mock.patch.object(knowledge_module, "iter_slides", broken):
+                with self.assertRaises(PackError) as caught:
+                    await collect({"Uni/knowledge-pack.json": pack_for(raw), "Uni/COMP/l4.pdf": raw},
+                                  directory).commit(base)
+            self.assertEqual(str(caught.exception), "Uni/COMP/l4.pdf could not be read as a PDF.")
+            self.assert_untouched(directory, base, old_folder)
+
+    async def test_failing_swap_leaves_no_spool_and_no_new_slide_folder(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base, old_folder = await self.pack_base(directory)
+            raw = slide_pdf()
+            with mock.patch.object(knowledge_module.os, "replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    await collect({"Uni/knowledge-pack.json": pack_for(raw), "Uni/COMP/l4.pdf": raw},
+                                  directory).commit(base)
+            self.assert_untouched(directory, base, old_folder)
+
+    async def test_closing_an_unfinished_upload_removes_its_spool(self):
+        with tempfile.TemporaryDirectory() as directory:
+            upload_ = collect({"Uni/COMP/l4.pdf": slide_pdf()}, directory)
+            upload_.begin_file("Uni/notes.md")
+            upload_.append(base64.b64encode(b"half").decode())
+            upload_.close()
+            self.assertEqual(list(Path(directory).glob(".knowledge-upload-*")), [])
 
     def test_only_the_pack_file_may_be_json(self):
         upload_ = KnowledgeUpload()

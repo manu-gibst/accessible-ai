@@ -467,10 +467,14 @@ class Workspace:
                             and self.knowledge_job is not None and not self.knowledge_job.done():
                         raise ValueError("The last knowledge upload is still being prepared. Wait for it to finish.")
                     if kind == "knowledge_begin":
-                        knowledge_upload = KnowledgeUpload()
+                        if knowledge_upload is not None:
+                            await asyncio.to_thread(knowledge_upload.close)
+                        knowledge_upload = KnowledgeUpload(self.knowledge.upload_folder)
                         await websocket.send(json.dumps({"type": "knowledge_ack"}))
                         continue
                     if kind == "knowledge_cancel":
+                        if knowledge_upload is not None:
+                            await asyncio.to_thread(knowledge_upload.close)
                         knowledge_upload = None
                         await websocket.send(json.dumps({"type": "knowledge_ack"}))
                         continue
@@ -558,6 +562,8 @@ class Workspace:
         except ConnectionClosed:
             pass
         finally:
+            if knowledge_upload is not None:  # an unfinished upload: remove its spooled files
+                knowledge_upload.close()
             self.clients.discard(websocket)
             self.viewers.discard(websocket)
             was_phone = websocket in self.phones

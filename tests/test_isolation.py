@@ -75,6 +75,36 @@ class IsolationTests(HostedCase):
         await b.send(json.dumps({"type": "knowledge_status"}))
         self.assertEqual((await next_message(b, "knowledge_status"))["documents"], [])
 
+    async def test_cancelled_or_abandoned_upload_leaves_no_spool_behind(self):
+        folder = self.root / "users" / self.a["id"]
+        spools = lambda: list(folder.glob(".knowledge-upload-*"))
+
+        async def half_upload(websocket):
+            await websocket.send(json.dumps({"type": "knowledge_begin"}))
+            await next_message(websocket, "knowledge_ack")
+            await websocket.send(json.dumps({"type": "knowledge_file_begin", "name": "Uni/l4.pdf"}))
+            await next_message(websocket, "knowledge_ack")
+            await websocket.send(json.dumps({"type": "knowledge_chunk",
+                                             "data": base64.b64encode(slide_pdf()).decode("ascii")}))
+            await next_message(websocket, "knowledge_ack")
+            await websocket.send(json.dumps({"type": "knowledge_file_end"}))
+            await next_message(websocket, "knowledge_ack")
+            self.assertEqual(len(spools()), 1)
+
+        a = await self.viewer(self.secret_a)
+        await half_upload(a)
+        await a.send(json.dumps({"type": "knowledge_cancel"}))
+        await next_message(a, "knowledge_ack")
+        self.assertEqual(spools(), [])
+        await half_upload(a)
+        await half_upload(a)  # a new begin drops the unfinished upload
+        await a.close()
+        for _ in range(100):
+            if not spools():
+                break
+            await asyncio.sleep(0.02)
+        self.assertEqual(spools(), [])
+
     async def test_capture_request_goes_only_to_the_same_persons_phone(self):
         a_viewer = await self.viewer(self.secret_a)
         a_first = await self.phone(self.cam_a)

@@ -8,7 +8,7 @@ from dataclasses import dataclass
 import hashlib
 from io import BytesIO
 import json
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
@@ -31,7 +31,7 @@ class DeckEntry:
     title: str
     topics: list
     slides: list
-    pdf: bytes
+    pdf: object  # the PDF's bytes or a path to it (an upload spools PDFs to disk)
 
 
 @dataclass
@@ -81,6 +81,11 @@ def is_landscape(raw):
         return False
 
 
+def load_pdf(source):
+    """One PDF's bytes; `source` is bytes or a path, so an upload holds one PDF at a time."""
+    return source if isinstance(source, (bytes, bytearray)) else Path(source).read_bytes()
+
+
 def page_texts(raw):
     return [(page.extract_text() or "").strip() for page in PdfReader(BytesIO(raw)).pages]
 
@@ -107,7 +112,7 @@ def _page(value, pages, path, what):
     return value
 
 
-def _deck(entry, path, raw, pages):
+def _deck(entry, path, pdf, pages):
     slides, seen = [], set()
     for item in entry.get("slides") or []:
         if not isinstance(item, dict):
@@ -138,7 +143,7 @@ def _deck(entry, path, raw, pages):
     if not topics:
         topics = [{"title": slides[0]["title"], "first": slides[0]["slide"],
                    "last": slides[-1]["slide"], "summary": ""}]
-    return DeckEntry(path, _text(entry.get("title"), path, "title", True), topics, slides, raw)
+    return DeckEntry(path, _text(entry.get("title"), path, "title", True), topics, slides, pdf)
 
 
 def _reference(entry, path, raw, texts):
@@ -175,7 +180,11 @@ def _reference(entry, path, raw, texts):
 
 
 def read_pack(pack, pdfs, root):
-    """(decks, references, plain PDFs) for one upload; raises PackError on any mismatch."""
+    """(decks, references, plain PDFs) for one upload; raises PackError on any mismatch.
+
+    `pdfs` maps each uploaded path to its bytes or to a file holding them; the returned decks
+    and plain PDFs keep that same value, so only one PDF is read into memory at a time.
+    """
     entries = {}
     if pack is not None:
         try:
@@ -197,15 +206,16 @@ def read_pack(pack, pdfs, root):
     decks, references = [], []
     for relative, entry in entries.items():
         path = root + relative
-        raw = pdfs.get(path)
-        if raw is None:
+        source = pdfs.get(path)
+        if source is None:
             raise PackError(f"{relative} is listed in {PACK_NAME} but was not uploaded.")
+        raw = load_pdf(source)
         if entry.get("sha256") != hashlib.sha256(raw).hexdigest():
             raise PackError(f"{relative} changed after the pack was built. Run /_build-knowledge-pack "
                             "on the folder again; it re-reads only changed files.")
         reader = _reader(raw, relative)
         if entry.get("kind") == "slides":
-            deck = _deck(entry, relative, raw, len(reader.pages))
+            deck = _deck(entry, relative, source, len(reader.pages))
             deck.path = path
             decks.append(deck)
         elif entry.get("kind") == "document":
@@ -215,11 +225,11 @@ def read_pack(pack, pdfs, root):
         else:
             raise PackError(f"{relative}: kind must be \"slides\" or \"document\". {REBUILD}")
     plain = {}
-    for path, raw in pdfs.items():
+    for path, source in pdfs.items():
         if path[len(root):] in entries:
             continue
-        if is_landscape(raw):
+        if is_landscape(load_pdf(source)):
             raise PackError(f"{path[len(root):]} looks like lecture slides but has no records. "
                             "Run /_build-knowledge-pack on the folder first.")
-        plain[path] = raw
+        plain[path] = source
     return decks, references, plain

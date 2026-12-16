@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 from collections import Counter
+from contextlib import closing
 from dataclasses import dataclass
 from io import BytesIO
 import json
@@ -20,8 +21,8 @@ from zipfile import BadZipFile, ZipFile
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
-from .packs import PACK_NAME, PackError, is_landscape, pack_root, read_pack
-from .slide_images import render_slides
+from .packs import PACK_NAME, PackError, is_landscape, load_pdf, pack_root, read_pack
+from .slide_images import iter_slides
 
 
 UPLOAD_CHUNK_BYTES = 512 * 1024
@@ -224,44 +225,63 @@ class KnowledgeBase:
             documents.append((name, extract_text(name, raw)))
         return self.replace_extracted(documents)
 
-    def replace_extracted(self, documents, decks=(), references=(), pictures=None):
-        """Swap in a new Knowledge Base. `decks` are packs.DeckEntry, `references` ReferenceEntry."""
-        pictures = pictures or {}
-        folder = uuid.uuid4().hex if decks else ""
-        if folder and self.path:
-            (self.slide_root / folder).mkdir(parents=True, exist_ok=True)
-        stored_decks = []
-        for index, deck in enumerate(decks, 1):
-            records = []
-            for record in deck.slides:
-                name = f"{index}-{record['slide']}.jpg"
-                picture = pictures.get(index, {}).get(record["slide"])
-                if picture is not None:
-                    if self.path:
-                        (self.slide_root / folder / name).write_bytes(picture)
-                    else:
-                        self._memory_pictures[(folder, name)] = picture
-                records.append({**record, "image": name})
-            stored_decks.append({"name": deck.path, "title": deck.title, "folder": folder,
-                                 "topics": list(deck.topics), "slides": records})
-        stored_references = [{"name": ref.path, "title": ref.title, "summary": ref.summary,
-                              "sections": list(ref.sections)} for ref in references]
-        snapshot = self._make_snapshot(tuple(documents), tuple(stored_decks), tuple(stored_references),
-                                       uuid.uuid4().hex)
+    @property
+    def upload_folder(self):
+        """Where an upload spools its files: beside knowledge.json, or the system temp folder."""
+        return self.path.parent if self.path else None
+
+    def new_slides(self):
+        """An empty slide folder for the next replace_extracted; see NewSlides."""
+        return NewSlides(self.slide_root)
+
+    def replace_extracted(self, documents, decks=(), references=(), slides=None):
+        """Swap in a new Knowledge Base. `decks` are packs.DeckEntry, `references` ReferenceEntry.
+
+        `slides` is a filled NewSlides (deck n's slide s is "n-s.jpg"). It is adopted only once the
+        new knowledge.json is in place; on any failure before that it is removed and the old
+        Knowledge Base stays untouched. Old slide folders are deleted only after the swap.
+        """
+        if not decks:
+            if slides is not None:
+                slides.discard()
+            slides = None
+        elif slides is None:
+            slides = self.new_slides()  # records without pictures
+        try:
+            folder = slides.name if slides else ""
+            stored_decks = []
+            for index, deck in enumerate(decks, 1):
+                records = [{**record, "image": f"{index}-{record['slide']}.jpg"} for record in deck.slides]
+                stored_decks.append({"name": deck.path, "title": deck.title, "folder": folder,
+                                     "topics": list(deck.topics), "slides": records})
+            stored_references = [{"name": ref.path, "title": ref.title, "summary": ref.summary,
+                                  "sections": list(ref.sections)} for ref in references]
+            snapshot = self._make_snapshot(tuple(documents), tuple(stored_decks),
+                                           tuple(stored_references), uuid.uuid4().hex)
+            if self.path:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                fd, temporary = tempfile.mkstemp(prefix="knowledge-", suffix=".json", dir=self.path.parent)
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                        json.dump({"version": 2, "generation": snapshot.generation,
+                                   "documents": snapshot.documents, "decks": snapshot.decks,
+                                   "references": snapshot.references}, stream, ensure_ascii=False)
+                    os.replace(temporary, self.path)
+                finally:
+                    if os.path.exists(temporary):
+                        os.unlink(temporary)
+        except BaseException:
+            if slides is not None:
+                slides.discard()
+            raise
+        if slides is not None:
+            slides.adopted = True
         if self.path:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temporary = tempfile.mkstemp(prefix="knowledge-", suffix=".json", dir=self.path.parent)
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                    json.dump({"version": 2, "generation": snapshot.generation,
-                               "documents": snapshot.documents, "decks": snapshot.decks,
-                               "references": snapshot.references}, stream, ensure_ascii=False)
-                os.replace(temporary, self.path)
-            finally:
-                if os.path.exists(temporary):
-                    os.unlink(temporary)
             self._remove_slide_folders(keep=folder)
         else:
+            # A fresh dict: snapshots already handed out keep the pictures they were made with.
+            self._memory_pictures = {(folder, name): picture
+                                     for name, picture in (slides.memory if slides else {}).items()}
             snapshot = _memory_snapshot(snapshot, self._memory_pictures)
         self.snapshot = snapshot
         return self.status()
@@ -308,15 +328,74 @@ def _memory_snapshot(snapshot, pictures):
     return copy
 
 
-class KnowledgeUpload:
-    """Collect one replacement upload without changing the active Knowledge Base."""
+class NewSlides:
+    """A new uuid slide folder, filled one picture at a time before the Knowledge Base swap.
 
-    def __init__(self):
+    KnowledgeBase.replace_extracted adopts it; until then discard() removes it, so a refused or
+    failed upload leaves no folder behind. Without a path (tests) the pictures stay in memory.
+    """
+
+    def __init__(self, root=None):
+        self.name = uuid.uuid4().hex
+        self.folder = root / self.name if root else None
+        self.memory = {}
+        self.adopted = self.discarded = False
+        if self.folder:
+            self.folder.mkdir(parents=True)
+
+    def write(self, name, picture):
+        if self.discarded:
+            raise ValueError("This upload was discarded.")
+        if self.folder:
+            (self.folder / name).write_bytes(picture)
+        else:
+            self.memory[name] = picture
+
+    def render(self, index, deck):
+        """Render deck `index`'s recorded slides, writing each picture as it is produced."""
+        pictures = iter_slides(deck.pdf, [record["slide"] for record in deck.slides])
+        with closing(pictures):
+            while True:
+                try:
+                    number, picture = next(pictures)
+                except StopIteration:
+                    return
+                except Exception as error:  # pdfium errors and the like; never show their text
+                    raise PackError(f"{deck.path} could not be read as a PDF.") from error
+                self.write(f"{index}-{number}.jpg", picture)
+
+    def discard(self):
+        if self.adopted:
+            return
+        self.discarded = True
+        self.memory = {}
+        if self.folder:
+            shutil.rmtree(self.folder, ignore_errors=True)
+
+
+class KnowledgeUpload:
+    """Collect one replacement upload without changing the active Knowledge Base.
+
+    Each file is written to a private temporary folder as its chunks arrive (beside
+    knowledge.json when there is one), so the server never holds every PDF in memory. close()
+    removes that folder; commit() always calls it, and so must anything that drops an upload.
+    """
+
+    def __init__(self, folder=None):
+        self.parent = Path(folder) if folder else None  # None: the system temp folder
+        self.spool = None
         self.documents = []  # (name, text) of TXT, Markdown and DOCX files
-        self.raw = {}        # name -> bytes of PDFs and the pack file, checked at commit
+        self.files = {}      # name -> spooled path of PDFs and the pack file, checked at commit
         self.names = set()
         self.name = None
-        self.content = bytearray()
+        self.current = None  # spooled path of the file being received
+
+    def _spool(self):
+        if self.spool is None:
+            if self.parent:
+                self.parent.mkdir(parents=True, exist_ok=True)
+            self.spool = Path(tempfile.mkdtemp(prefix=".knowledge-upload-", dir=self.parent))
+        return self.spool
 
     def begin_file(self, value):
         if self.name is not None:
@@ -324,8 +403,9 @@ class KnowledgeUpload:
         name = clean_name(value)
         if name in self.names:
             raise ValueError(f"Duplicate document name: {name}")
-        self.name = name
-        self.content = bytearray()
+        current = self._spool() / f"{len(self.names)}.part"
+        current.write_bytes(b"")
+        self.name, self.current = name, current
 
     def append(self, encoded):
         if self.name is None:
@@ -338,43 +418,68 @@ class KnowledgeUpload:
             raise ValueError("Invalid document chunk.") from error
         if len(raw) > UPLOAD_CHUNK_BYTES:
             raise ValueError("Document chunk is too large.")
-        self.content.extend(raw)
+        with self.current.open("ab") as stream:
+            stream.write(raw)
 
     def finish_file(self):
         if self.name is None:
             raise ValueError("Start a document first.")
-        name, raw = self.name, bytes(self.content)
+        name, current = self.name, self.current
         if PurePosixPath(name).name == PACK_NAME or name.lower().endswith(".pdf"):
-            self.raw[name] = raw
+            self.files[name] = current
         else:
-            self.documents.append((name, extract_text(name, raw)))
+            self.documents.append((name, extract_text(name, current.read_bytes())))
+            current.unlink(missing_ok=True)
         self.names.add(name)
-        self.name = None
-        self.content = bytearray()
+        self.name = self.current = None
+
+    def close(self):
+        """Remove the spooled files; safe to call more than once."""
+        if self.spool is not None:
+            shutil.rmtree(self.spool, ignore_errors=True)
+            self.spool = None
+        self.files = {}
+        self.name = self.current = None
+
+    def _read(self, pack_name, root):
+        pack = self.files.get(pack_name)
+        pdfs = {name: path for name, path in self.files.items() if name != pack_name}
+        return read_pack(None if pack is None else pack.read_bytes(), pdfs, root)
 
     async def commit(self, knowledge, progress=None):
         """Check the pack, render recorded slides, then replace the Knowledge Base."""
+        try:
+            return await self._commit(knowledge, progress)
+        finally:
+            self.close()
+
+    async def _commit(self, knowledge, progress):
         if self.name is not None:
             raise ValueError("Finish the current document first.")
-        if not self.documents and not self.raw:
+        if not self.documents and not self.files:
             raise ValueError("Choose at least one document.")
         root = pack_root(list(self.names))
         pack_name = f"{root}{PACK_NAME}" if root is not None else None
-        pdfs = {name: raw for name, raw in self.raw.items() if name != pack_name}
-        decks, references, plain = await asyncio.to_thread(
-            read_pack, self.raw.get(pack_name), pdfs, root or "")
+        decks, references, plain = await asyncio.to_thread(self._read, pack_name, root or "")
         documents = list(self.documents)
-        for name, raw in plain.items():
-            documents.append((name, await asyncio.to_thread(extract_text, name, raw)))
-        total, done, pictures = sum(len(deck.slides) for deck in decks), 0, {}
-        for index, deck in enumerate(decks, 1):
-            pictures[index] = await asyncio.to_thread(
-                render_slides, deck.pdf, [record["slide"] for record in deck.slides])
-            done += len(deck.slides)
-            if progress:
-                await progress({"type": "knowledge_progress", "done": done, "total": total})
+        for name, source in plain.items():
+            documents.append((name, await asyncio.to_thread(
+                lambda: extract_text(name, load_pdf(source)))))
+        slides = knowledge.new_slides() if decks else None
+        try:
+            total, done = sum(len(deck.slides) for deck in decks), 0
+            for index, deck in enumerate(decks, 1):
+                await asyncio.to_thread(slides.render, index, deck)
+                done += len(deck.slides)
+                if progress:
+                    await progress({"type": "knowledge_progress", "done": done, "total": total})
+        except BaseException:
+            if slides is not None:
+                slides.discard()
+            raise
+        # replace_extracted removes `slides` itself if anything fails before the swap.
         return await asyncio.to_thread(knowledge.replace_extracted, documents, decks,
-                                       references, pictures)
+                                       references, slides)
 
 
 KNOWLEDGE_QUERY_PROMPT = (
