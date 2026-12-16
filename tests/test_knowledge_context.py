@@ -52,6 +52,12 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
         material = await knowledge_context(snapshot(), b"photo", "", ask)
         self.assertIn("R1-S1", material.ids)
 
+    async def test_deeply_nested_reply_falls_back_to_keywords(self):
+        depth = 200_000
+        ask = AsyncMock(return_value='{"ids": ' + "[" * depth + "]" * depth + '} the fire drill section')
+        material = await knowledge_context(snapshot(), b"photo", "", ask)
+        self.assertIn("R1-S1", material.ids)
+
     async def test_large_catalog_narrows_to_topics_and_documents_first(self):
         ask = AsyncMock(side_effect=['{"topics": ["R1"]}', '{"ids": ["R1-S1"], "query": ""}'])
         with mock.patch.object(knowledge_module, "CATALOG_LIMIT", 40):

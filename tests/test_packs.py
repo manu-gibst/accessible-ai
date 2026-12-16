@@ -2,12 +2,16 @@
 import hashlib
 from io import BytesIO
 import json
+from pathlib import Path
 import unittest
+from unittest import mock
 
 from PIL import Image
 from pypdf import PdfWriter
+from pypdf.generic import NameObject, NumberObject
 
-from accessible_ai.packs import PackError, pack_root, read_pack
+from accessible_ai import packs
+from accessible_ai.packs import PackError, is_landscape, pack_root, read_pack
 
 
 def image_pdf(count=2, size=(1600, 900)):
@@ -106,6 +110,31 @@ class ReadPackTests(unittest.TestCase):
         del pack["files"][0]["sections"][0]["transcription"]["2"]
         with self.assertRaisesRegex(PackError, "fire.pdf page 2 has no text layer and no transcription"):
             read_pack(json.dumps(pack).encode(), {"fire.pdf": document}, "")
+
+    def test_unexpected_errors_name_the_file_and_hide_their_text(self):
+        document = text_pdf()
+        pack = {"format": 1, "files": [{
+            "path": "fire.pdf", "sha256": sha(document), "kind": "document", "title": "Fire",
+            "sections": [{"title": "Evacuation", "first_page": 1, "last_page": 1}]}]}
+        with mock.patch.object(packs, "page_texts", side_effect=OSError(r"C:\srv\secret\fire.pdf")):
+            with self.assertRaises(PackError) as caught:
+                read_pack(json.dumps(pack).encode(), {"fire.pdf": document}, "")
+        self.assertEqual(str(caught.exception), "fire.pdf could not be read as a PDF.")
+        with self.assertRaises(PackError) as caught:  # a spooled file that cannot be read
+            read_pack(None, {"Uni/l9.pdf": Path("missing-spool-file.part")}, "Uni/")
+        self.assertEqual(str(caught.exception), "l9.pdf could not be read as a PDF.")
+        with mock.patch.object(packs, "_deck", side_effect=TypeError("lazy pypdf error")):
+            with self.assertRaises(PackError) as caught:
+                self.read(self.pack, {"Uni/COMP/l4.pdf": self.deck})
+        self.assertEqual(str(caught.exception), "COMP/l4.pdf could not be read as a PDF.")
+
+    def test_landscape_check_reads_an_indirect_rotate(self):
+        writer = PdfWriter()
+        page = writer.add_blank_page(width=900, height=1600)  # portrait, shown turned a quarter
+        page[NameObject("/Rotate")] = writer._add_object(NumberObject(90))
+        out = BytesIO()
+        writer.write(out)
+        self.assertTrue(is_landscape(out.getvalue()))
 
 
 if __name__ == "__main__":

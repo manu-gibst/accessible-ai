@@ -24,12 +24,34 @@ class AnswerPathTests(unittest.IsolatedAsyncioTestCase):
 import tempfile
 from unittest.mock import Mock
 
-from accessible_ai.packs import DeckEntry
+from accessible_ai.packs import DeckEntry, PackError
 from accessible_ai.photos import PhotoStore
 from accessible_ai.server import Application
 from accessible_ai.state import ResponseState
 from tests.test_knowledge_context import knowledge_base
 from tests.test_server import image_bytes
+
+
+class CommitKnowledgeErrorTests(unittest.IsolatedAsyncioTestCase):
+    async def sent_after(self, error):
+        import json
+        workspace = Application(ResponseState(), AsyncMock()).workspace("owner")
+        upload, websocket = Mock(), AsyncMock()
+        upload.commit = AsyncMock(side_effect=error)
+        with self.assertLogs("accessible_ai.server", "WARNING") as logs:
+            await workspace.commit_knowledge(upload, websocket)
+        self.assertEqual(logs.output, [f"WARNING:accessible_ai.server:Knowledge upload refused: "
+                                       f"{type(error).__name__}"])
+        return json.loads(websocket.send.await_args.args[0])
+
+    async def test_a_refused_pack_sends_its_message(self):
+        message = "l9.pdf looks like lecture slides but has no records. Run /_build-knowledge-pack on the folder first."
+        self.assertEqual(await self.sent_after(PackError(message)), {"type": "error", "message": message})
+
+    async def test_an_unexpected_error_sends_a_fixed_message(self):
+        self.assertEqual(await self.sent_after(OSError(r"C:\srv\users\owner\knowledge.json: disk full")),
+                         {"type": "error",
+                          "message": "The Knowledge Base could not be updated. Please try again."})
 
 
 class FollowUpGenerationTests(unittest.IsolatedAsyncioTestCase):

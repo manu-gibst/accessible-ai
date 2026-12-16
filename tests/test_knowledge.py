@@ -215,6 +215,14 @@ class PackUploadTests(unittest.IsolatedAsyncioTestCase):
             KnowledgeUpload().begin_file("Uni/other.json")
 
 
+class ExtractionErrorTests(unittest.TestCase):
+    def test_unexpected_pdf_errors_name_the_file(self):
+        with mock.patch.object(knowledge_module, "PdfReader", side_effect=TypeError("lazy pypdf error")):
+            with self.assertRaises(ValueError) as caught:
+                knowledge_module.extract_text("Uni/notes.pdf", b"%PDF-1.4")
+        self.assertEqual(str(caught.exception), "Uni/notes.pdf: could not extract text.")
+
+
 class GenerationTests(unittest.TestCase):
     def test_every_change_writes_a_fresh_generation_and_reload_keeps_it(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -16,10 +16,9 @@ import shutil
 import tempfile
 import uuid
 from xml.etree import ElementTree
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZipFile
 
 from pypdf import PdfReader
-from pypdf.errors import PdfReadError
 
 from .packs import PACK_NAME, PackError, is_landscape, load_pdf, pack_root, read_pack
 from .slide_images import iter_slides
@@ -57,13 +56,13 @@ def extract_text(name, raw):
         elif suffix == ".pdf":
             reader = PdfReader(BytesIO(raw))
             if reader.is_encrypted:
-                raise ValueError(f"{name}: encrypted PDFs are not supported.")
+                raise PackError(f"{name}: encrypted PDFs are not supported.")
             text = "\n\n".join(page.extract_text() or "" for page in reader.pages)
         elif suffix == ".docx":
             with ZipFile(BytesIO(raw)) as archive:
                 item = archive.getinfo("word/document.xml")
                 if item.file_size > 64 * 1024 * 1024:
-                    raise ValueError(f"{name}: document text is too large.")
+                    raise PackError(f"{name}: document text is too large.")
                 root = ElementTree.fromstring(archive.read(item))
             ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
             text = "\n".join(
@@ -71,8 +70,10 @@ def extract_text(name, raw):
                 for paragraph in root.iter(f"{ns}p")
             )
         else:
-            raise ValueError("Unsupported document type.")
-    except (UnicodeError, BadZipFile, KeyError, ElementTree.ParseError, PdfReadError) as error:
+            raise PackError(f"{name}: unsupported document type.")
+    except PackError:
+        raise
+    except Exception as error:  # pypdf, zip and XML errors; never show their text
         raise ValueError(f"{name}: could not extract text.") from error
     if not text.strip():
         raise ValueError(f"{name}: no selectable text found. Scanned PDFs need OCR first.")
@@ -518,7 +519,7 @@ def _first_json_object(text):
         return None
     try:
         value = json.loads(text[start:end + 1])
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: hostile deeply nested JSON
         return None
     return value if isinstance(value, dict) else None
 

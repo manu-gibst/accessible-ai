@@ -199,9 +199,12 @@ class Workspace:
             status = await upload.commit(self.knowledge, progress)
         except asyncio.CancelledError:
             raise
-        except Exception as error:  # PackError and extraction errors go back to the page
+        except Exception as error:
             LOGGER.warning("Knowledge upload refused: %s", type(error).__name__)
-            status = {"type": "error", "message": str(error)}
+            # PackError and extraction errors are ValueErrors written for the page; anything
+            # else (an OSError with a server path, say) gets a fixed message.
+            status = {"type": "error", "message": str(error) if isinstance(error, ValueError)
+                      else "The Knowledge Base could not be updated. Please try again."}
         await self.send_status(websocket, json.dumps(status))
 
     async def broadcast_gallery(self):

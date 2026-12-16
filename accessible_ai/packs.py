@@ -4,6 +4,7 @@ A pack is a folder of PDFs with one knowledge-pack.json at its top. The server n
 model to read the PDFs (ADR 0001); it checks the records against the uploaded files instead.
 """
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 import hashlib
 from io import BytesIO
@@ -73,7 +74,7 @@ def is_landscape(raw):
         wide = 0
         for page in pages:
             width, height = float(page.mediabox.width), float(page.mediabox.height)
-            if (page.get("/Rotate") or 0) % 180:
+            if page.rotation % 180:  # pypdf resolves an indirect /Rotate
                 width, height = height, width
             wide += height > 0 and width / height >= LANDSCAPE_RATIO
         return bool(pages) and wide / len(pages) >= 0.6
@@ -209,27 +210,45 @@ def read_pack(pack, pdfs, root):
         source = pdfs.get(path)
         if source is None:
             raise PackError(f"{relative} is listed in {PACK_NAME} but was not uploaded.")
-        raw = load_pdf(source)
-        if entry.get("sha256") != hashlib.sha256(raw).hexdigest():
-            raise PackError(f"{relative} changed after the pack was built. Run /_build-knowledge-pack "
-                            "on the folder again; it re-reads only changed files.")
-        reader = _reader(raw, relative)
-        if entry.get("kind") == "slides":
-            deck = _deck(entry, relative, source, len(reader.pages))
-            deck.path = path
-            decks.append(deck)
-        elif entry.get("kind") == "document":
-            reference = _reference(entry, relative, raw, page_texts(raw))
-            reference.path = path
-            references.append(reference)
-        else:
-            raise PackError(f"{relative}: kind must be \"slides\" or \"document\". {REBUILD}")
+        with _named(relative):
+            raw = load_pdf(source)
+            if entry.get("sha256") != hashlib.sha256(raw).hexdigest():
+                raise PackError(f"{relative} changed after the pack was built. Run /_build-knowledge-pack "
+                                "on the folder again; it re-reads only changed files.")
+            reader = _reader(raw, relative)
+            if entry.get("kind") == "slides":
+                deck = _deck(entry, relative, source, len(reader.pages))
+                deck.path = path
+                decks.append(deck)
+            elif entry.get("kind") == "document":
+                reference = _reference(entry, relative, raw, page_texts(raw))
+                reference.path = path
+                references.append(reference)
+            else:
+                raise PackError(f"{relative}: kind must be \"slides\" or \"document\". {REBUILD}")
     plain = {}
     for path, source in pdfs.items():
         if path[len(root):] in entries:
             continue
-        if is_landscape(load_pdf(source)):
+        with _named(path[len(root):]):
+            landscape = is_landscape(load_pdf(source))
+        if landscape:
             raise PackError(f"{path[len(root):]} looks like lecture slides but has no records. "
                             "Run /_build-knowledge-pack on the folder first.")
         plain[path] = source
     return decks, references, plain
+
+
+@contextmanager
+def _named(path):
+    """Any unexpected error in one file's work becomes a PackError naming that file.
+
+    pypdf reads lazily, so errors can surface late; their text (or an OSError's server path)
+    never reaches the page.
+    """
+    try:
+        yield
+    except PackError:
+        raise
+    except Exception as error:
+        raise PackError(f"{path} could not be read as a PDF.") from error
