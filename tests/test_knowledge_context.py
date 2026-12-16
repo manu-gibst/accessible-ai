@@ -7,7 +7,7 @@ from accessible_ai.knowledge import KnowledgeBase, knowledge_context
 from accessible_ai.packs import DeckEntry, ReferenceEntry
 
 
-def snapshot(documents=()):
+def knowledge_base(documents=()):
     deck = DeckEntry("Uni/l4.pdf", "Lecture 4: Optimisation",
                      [{"title": "Gradient descent", "first": 1, "last": 3, "summary": "GD."}],
                      [{"slide": n, "title": f"Gradient descent {n}", "text": "Update rule", "visual": "Bowl",
@@ -19,7 +19,11 @@ def snapshot(documents=()):
          "text": "Leave by the nearest exit.", "transcribed": False}])
     base = KnowledgeBase()
     base.replace_extracted(list(documents), [deck], [reference], {1: {2: b"\xff\xd8slide2"}})
-    return base.snapshot
+    return base
+
+
+def snapshot(documents=()):
+    return knowledge_base(documents).snapshot
 
 
 class ContextTests(unittest.IsolatedAsyncioTestCase):

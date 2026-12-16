@@ -113,6 +113,7 @@ class KnowledgeSnapshot:
     decks: tuple = ()        # stored deck dicts
     references: tuple = ()   # stored reference dicts
     folder: Path | None = None  # knowledge-slides/ beside knowledge.json
+    generation: str = ""  # new on every upload or clear; "" for a version 1 file
 
     @property
     def total_chars(self):
@@ -187,12 +188,16 @@ class KnowledgeBase:
             for deck in decks:
                 if deck.get("folder") and not SLIDE_FOLDER.fullmatch(deck["folder"]):
                     raise ValueError("Invalid slide folder in the knowledge base.")
-            self.snapshot = self._make_snapshot(documents, decks, tuple(saved.get("references", ())))
+            generation = saved.get("generation", "")
+            if not isinstance(generation, str):
+                raise ValueError("Invalid generation in the knowledge base.")
+            self.snapshot = self._make_snapshot(documents, decks, tuple(saved.get("references", ())),
+                                                generation)
 
-    def _make_snapshot(self, documents, decks=(), references=()):
+    def _make_snapshot(self, documents, decks=(), references=(), generation=""):
         chunks = tuple(chunk for name, text in documents for chunk in chunks_for(name, text))
         return KnowledgeSnapshot(tuple(documents), chunks, tuple(decks), tuple(references),
-                                 self.slide_root)
+                                 self.slide_root, generation)
 
     def replace(self, files):
         """JSON upload of text documents (knowledge_replace); slides need the chunked upload."""
@@ -241,13 +246,15 @@ class KnowledgeBase:
                                  "topics": list(deck.topics), "slides": records})
         stored_references = [{"name": ref.path, "title": ref.title, "summary": ref.summary,
                               "sections": list(ref.sections)} for ref in references]
-        snapshot = self._make_snapshot(tuple(documents), tuple(stored_decks), tuple(stored_references))
+        snapshot = self._make_snapshot(tuple(documents), tuple(stored_decks), tuple(stored_references),
+                                       uuid.uuid4().hex)
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             fd, temporary = tempfile.mkstemp(prefix="knowledge-", suffix=".json", dir=self.path.parent)
             try:
                 with os.fdopen(fd, "w", encoding="utf-8") as stream:
-                    json.dump({"version": 2, "documents": snapshot.documents, "decks": snapshot.decks,
+                    json.dump({"version": 2, "generation": snapshot.generation,
+                               "documents": snapshot.documents, "decks": snapshot.decks,
                                "references": snapshot.references}, stream, ensure_ascii=False)
                 os.replace(temporary, self.path)
             finally:
@@ -270,7 +277,9 @@ class KnowledgeBase:
             self.path.unlink(missing_ok=True)
             self._remove_slide_folders()
         self._memory_pictures = {}
-        self.snapshot = KnowledgeSnapshot(folder=self.slide_root)
+        # The file is gone, so this generation lives in memory only; after a restart it is "".
+        # Either way it differs from any generation stored with an earlier answer.
+        self.snapshot = KnowledgeSnapshot(folder=self.slide_root, generation=uuid.uuid4().hex)
         return self.status()
 
     def status(self):

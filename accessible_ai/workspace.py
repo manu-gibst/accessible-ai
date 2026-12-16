@@ -133,12 +133,15 @@ class Workspace:
             images = images or [image]
             answer_fn = lambda text, knowledge: self.answer_chat(
                 photo_id, session_id, images, text, knowledge, chat, record_ids=chosen)
-        await self.generate(image, prompt or self.app.prompt, self.knowledge.snapshot,
+        knowledge = self.knowledge.snapshot
+        await self.generate(image, prompt or self.app.prompt, knowledge,
                             notify_whatsapp=False, answer_fn=answer_fn)
         result = self.state.snapshot()
         try:
             if result["phase"] in {"ready", "typing", "done"}:
-                completed = self.photos.complete_ai(photo_id, result["formatted_response"], chosen)
+                # Without a chat no ids were chosen; an empty generation makes follow-ups select.
+                completed = self.photos.complete_ai(photo_id, result["formatted_response"], chosen,
+                                                    knowledge.generation if answer_fn else "")
                 if self.app.share_origin:
                     # UNIMPLEMENTED(multi-image-share): the share link and WhatsApp message show
                     # only the first photo of a multi-photo chat.
@@ -155,9 +158,13 @@ class Workspace:
         first_answer, turns = item["answer"], list(item.get("turns", []))
 
         async def answer_fn(text, knowledge):
+            # Stored ids are positions in the Knowledge Base the first answer used; after a
+            # re-upload (or with no stored ids) they mean nothing, so select again.
+            stored, generation = item.get("knowledge_ids"), item.get("knowledge_generation", "")
+            reuse = stored is not None and generation and generation == knowledge.generation
             material = await knowledge_context(
                 knowledge, images[0], text, chat.ask, max(0, CHAT_IMAGE_LIMIT - len(images)),
-                chosen=item.get("knowledge_ids", []))
+                chosen=list(stored) if reuse else None)
             return await chat.follow_up(photo_id, item.get("session_id"), [*images, *material.pictures],
                                         CHAT_INSTRUCTION, first_answer, turns, text + material.text)
 

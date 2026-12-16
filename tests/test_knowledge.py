@@ -143,3 +143,30 @@ class PackUploadTests(unittest.IsolatedAsyncioTestCase):
         upload_.begin_file("Uni/knowledge-pack.json")
         with self.assertRaisesRegex(ValueError, "Supported"):
             KnowledgeUpload().begin_file("Uni/other.json")
+
+
+class GenerationTests(unittest.TestCase):
+    def test_every_change_writes_a_fresh_generation_and_reload_keeps_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "knowledge.json"
+            base = KnowledgeBase(path)
+            base.replace([upload("a.md", "First.")])
+            first = base.snapshot.generation
+            self.assertRegex(first, r"^[0-9a-f]{32}$")
+            self.assertEqual(json_module.loads(path.read_text(encoding="utf-8"))["generation"], first)
+            self.assertEqual(KnowledgeBase(path).snapshot.generation, first)
+            base.replace([upload("a.md", "First.")])
+            second = base.snapshot.generation
+            self.assertNotEqual(second, first)
+            base.clear()
+            self.assertNotIn(base.snapshot.generation, {first, second})
+
+    def test_a_version_1_file_still_loads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "knowledge.json"
+            path.write_text(json_module.dumps({"version": 1, "documents": [["notes.md", "Old fact."]]}),
+                            encoding="utf-8")
+            base = KnowledgeBase(path)
+            self.assertEqual(base.status()["documents"], ["notes.md"])
+            self.assertIn("Old fact.", base.snapshot.relevant_context("fact"))
+            self.assertEqual(base.snapshot.generation, "")
