@@ -51,6 +51,6 @@ Rules the website checks (it refuses the whole upload if any fails):
 - Slide numbers and page numbers are whole numbers that are real pages of that PDF (1-based); each slide appears once; `first` ≤ `last` and `first_page` ≤ `last_page`.
 - A `slides` entry has at least one slide record and a non-empty `title`. A `document` entry has at least one section and a non-empty `title`.
 - Every slide `title`, topic `title` and section `title` is never empty. `text`, `visual` and `summary` are text when present. Lists (`equations`, `concepts`, `synonyms`, `questions`, `keywords`) contain only text.
-- Every page of a section that has no selectable text has a `transcription` entry, keyed by the page number as a string.
+- Every page of a section whose text layer is empty (pypdf `extract_text()` is empty after `.strip()`) has a `transcription` entry, keyed by the page number as a string, with non-empty text. Pages with a text layer need none.
 - Slides you skip (title, agenda, "Questions?", blank, earlier steps of an animation build) are simply left out.
 - `topics` may be left out; the website then makes one topic covering all slides.

@@ -41,7 +41,9 @@ Decide its `kind`:
 
 **For documents**, split by the document's own headings into sections with `first_page` and `last_page`:
 - Write a `summary`, `keywords`, `synonyms` and `questions` for each section, and a `title` and `summary` for the document.
-- If a page is a scanned image with no selectable text (Read shows you the picture but no text for that page), put that page's full text in the section's `transcription` under its page number. Otherwise leave `transcription` out.
+- Find the pages with no text layer exactly as the website does. For each page of the PDF, run `python -c "import pypdf,sys; print(len((pypdf.PdfReader(sys.argv[1]).pages[int(sys.argv[2])].extract_text() or '').strip()))" "<file>" <index>` (index is 0-based) or an equivalent loop over all pages; install pypdf with `pip install pypdf` if it is missing. A page has no text layer when its extracted text, after `.strip()`, is empty.
+- For every page of a section that has no text layer, put that page's full text in the section's `transcription` under its page number (1-based, as a string). The transcription must not be empty or only whitespace. Leave `transcription` out when every page of the section has a text layer.
+- If pypdf cannot be run, transcribe any page whose text layer you cannot confirm.
 
 ## 5. Write the file
 
