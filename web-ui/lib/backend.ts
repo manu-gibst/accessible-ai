@@ -46,6 +46,8 @@ export interface KnowledgeStatus {
   loaded: boolean;
   documents: string[];
   excerpts: number;
+  slides: number;
+  sections: number;
 }
 
 export interface WhatsAppState {
@@ -145,6 +147,8 @@ export function useBackend() {
     loaded: false,
     documents: [],
     excerpts: 0,
+    slides: 0,
+    sections: 0,
   });
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [whatsapp, setWhatsapp] = useState<WhatsAppState>({
@@ -161,6 +165,7 @@ export function useBackend() {
   });
 
   const socketRef = useRef<WebSocket | null>(null);
+  const knowledgeProgressRef = useRef<((text: string) => void) | null>(null);
   const providerSocketRef = useRef<WebSocket | null>(null);
   const whatsappSocketRef = useRef<WebSocket | null>(null);
   const waiterRef = useRef<Waiter | null>(null);
@@ -246,8 +251,17 @@ export function useBackend() {
           case 'page_live':
             setPageLive({ source: message.source, corners: message.corners, at: Date.now() });
             break;
+          case 'knowledge_progress':
+            knowledgeProgressRef.current?.(`Preparing slide pictures: ${message.done} of ${message.total}`);
+            break;
           case 'knowledge_status':
-            setKnowledge({ loaded: true, documents: message.documents, excerpts: message.excerpts });
+            setKnowledge({
+              loaded: true,
+              documents: message.documents,
+              excerpts: message.excerpts,
+              slides: message.slides ?? 0,
+              sections: message.sections ?? 0,
+            });
             setKnowledgeBusy(false);
             if (waiterRef.current?.expectedType === 'knowledge_status') {
               const waiter = waiterRef.current;
@@ -564,8 +578,11 @@ export function useBackend() {
           }
           await requestKnowledge({ type: 'knowledge_file_end' }, 'knowledge_ack');
         }
+        onProgress('Checking the knowledge pack...');
+        knowledgeProgressRef.current = onProgress;
         await requestKnowledge({ type: 'knowledge_commit' }, 'knowledge_status');
       } finally {
+        knowledgeProgressRef.current = null;
         setKnowledgeBusy(false);
       }
     },

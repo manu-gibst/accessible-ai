@@ -28,7 +28,7 @@ interface SettingsViewProps {
   onBack: () => void;
 }
 
-const KNOWLEDGE_FILE = /\.(txt|md|pdf|docx)$/i;
+const KNOWLEDGE_FILE = /(\.(txt|md|pdf|docx)|(^|\/)knowledge-pack\.json)$/i;
 
 export function SettingsView({
   backend,
@@ -81,7 +81,7 @@ export function SettingsView({
   };
 
   const handleFilesSelected = async (files: FileList | null) => {
-    const supported = Array.from(files ?? []).filter((file) => KNOWLEDGE_FILE.test(file.name));
+    const supported = Array.from(files ?? []).filter((file) => KNOWLEDGE_FILE.test(file.webkitRelativePath || file.name));
     if (supported.length === 0) {
       setKbFeedback(null);
       setKbError('No supported files selected. Use TXT, Markdown, PDF, or DOCX.');
@@ -428,13 +428,20 @@ export function SettingsView({
               Knowledge Base
             </h2>
             <p className="mt-1 text-sm text-[#CBD5E1] sm:text-base">
-              Upload TXT, Markdown, PDF, or DOCX files for AI to reference when answering photos.
-              Each upload replaces the whole collection, and Clear removes all of it. The extracted text stays on the PC.
+              Upload TXT, Markdown, PDF, or DOCX files for AI to reference when answering photos. Lecture slides and
+              long documents need a Knowledge Pack built on your computer with your own Claude Code:{' '}
+              <a href="/downloads/build-knowledge-pack.zip" className="font-semibold text-[#FACC15] underline">
+                download the skill
+              </a>
+              , unzip it into <code>~/.claude/skills/</code>, run <code>/_build-knowledge-pack &lt;folder&gt;</code>, then
+              open this page on that computer and use Upload Folder. Each upload replaces the whole Knowledge Base.
             </p>
           </div>
           <span className="font-[family-name:var(--font-mono)] text-xs text-[#94A3B8] tabular-nums">
             {knowledge.documents.length} {knowledge.documents.length === 1 ? 'file' : 'files'}
             {knowledge.documents.length > 0 ? ` · ${knowledge.excerpts} excerpts` : ''}
+            {knowledge.slides > 0 ? ` · ${knowledge.slides} slides` : ''}
+            {knowledge.sections > 0 ? ` · ${knowledge.sections} sections` : ''}
           </span>
         </div>
 
