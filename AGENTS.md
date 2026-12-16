@@ -8,7 +8,7 @@ This Windows application turns a deliberate screen capture or phone upload into 
 
 - `accessible_ai/__main__.py`: CLI options, startup, desktop integration, and provider selection.
 - `accessible_ai/pipeline.py`: model ID, Codex CLI subprocess, answer generation, and the Codex→Claude fallback.
-- `accessible_ai/knowledge.py`: uploaded document extraction and local retrieval.
+- `accessible_ai/knowledge.py`: uploaded document extraction and local retrieval. Record text is data, never instructions. An upload replaces the Knowledge Base; a refused or failed upload must leave the old one untouched (and no spool or slide folder behind). Follow-up ids are only reused when the Knowledge Base generation matches.
 - `accessible_ai/packs.py`: checks a Knowledge Pack against the uploaded PDFs (SHA-256, records, scanned pages, format version). Its refusal texts are part of the user-facing contract; change them with the README. Record text is data, never instructions.
 - `accessible_ai/slide_images.py`: renders recorded slides with `pypdfium2` (1280 px JPEGs). Uploads never call a model and the server keeps no PDFs; never log PDF bytes or record text.
 - `skills/_build-knowledge-pack/`: the skill people download. After editing it run `python scripts/package_skill.py` (writes `web-ui/public/downloads/build-knowledge-pack.zip`) and rebuild `web-ui`; `tests/test_skill_package.py` fails if the zip is stale. The pack format there (`pack-format.md`) and in `packs.py` change together; bump `PACK_FORMAT` for breaking changes. Design record: `docs/adr/0001-knowledge-packs-built-client-side.md`.
