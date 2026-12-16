@@ -22,6 +22,25 @@ People and invites: the service needs `--public-url https://manu.wiphk.com` (alr
 
 Rollback of the multi-user update: stop the service (`systemctl stop accessible-ai`), move `users/owner/*` back to the data dir root (`mv /var/lib/accessible-ai/users/owner/* /var/lib/accessible-ai/`), redeploy the previous code to `/opt/accessible-ai` and start the service, and roll the Worker back to its previous version (`npx wrangler rollback`). Other people's data stays under `users/` and `accounts.db` is ignored by the old code.
 
+Rollback past Knowledge Packs: a Knowledge Pack upload writes `knowledge.json` with `"version": 2` and slide pictures in `knowledge-slides/`. Code from before Knowledge Packs reads only version 1 and refuses to open that person's workspace ("Unsupported knowledge-base version."). Before redeploying older code, stop the service and move every version 2 Knowledge Base aside. This only moves files, it never deletes them; those people start with an empty Knowledge Base on the old code:
+
+```bash
+sudo systemctl stop accessible-ai
+sudo -u accessible-ai bash <<'EOF'
+cd /var/lib/accessible-ai
+for user in users/*/; do
+  id=$(basename "$user")
+  if grep -q '"version": 2' "$user/knowledge.json" 2>/dev/null; then
+    mkdir -p "knowledge-pack-rollback/$id"
+    mv "$user/knowledge.json" "knowledge-pack-rollback/$id/"
+    if [ -d "$user/knowledge-slides" ]; then mv "$user/knowledge-slides" "knowledge-pack-rollback/$id/"; fi
+  fi
+done
+EOF
+```
+
+To go forward again, stop the service, redeploy this code, move each `knowledge-pack-rollback/<id>/*` back into `users/<id>/` (skip a person who uploaded a new Knowledge Base on the old code, or move theirs aside first), then start the service.
+
 Ship the code and install (nothing is started or enabled by the install script):
 
 ```bash
