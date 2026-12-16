@@ -205,7 +205,7 @@ class HostedSelectorTests(unittest.IsolatedAsyncioTestCase):
         api.ask = AsyncMock(return_value="api answer")
         answers = Mock()
 
-        async def generate(image, prompt, knowledge=None, ask=None):
+        async def generate(image, prompt, knowledge=None, ask=None, ask_images=None):
             return await ask(image, prompt)
 
         answers.generate = AsyncMock(side_effect=generate)

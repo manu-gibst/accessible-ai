@@ -64,7 +64,8 @@ class ProviderSelector:
             ask = answers.claude.ask
         else:
             ask = None  # auto: Codex, then Claude Code
-        return await answers.generate(image, prompt, knowledge, ask=ask)
+        ask_images = self.apis[choice].ask_images if choice in self.apis else None
+        return await answers.generate(image, prompt, knowledge, ask=ask, ask_images=ask_images)
 
     def chat_provider(self):
         """Backend for gallery chats, or None when the choice has no chat support (Codex)."""

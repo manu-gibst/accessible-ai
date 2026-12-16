@@ -103,6 +103,10 @@ class OpenAIAnswer:
     async def ask(self, image, prompt):
         return await self._ask([image], prompt)
 
+    async def ask_images(self, images, prompt):
+        """One request with any number of pictures."""
+        return await self._ask(list(images), prompt)
+
     def start_session(self):
         return str(uuid.uuid4())
 

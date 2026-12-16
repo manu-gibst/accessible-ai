@@ -15,6 +15,7 @@ from accessible_ai.state import ResponseState
 
 from multiuser_helpers import (HostedCase, MASTER, ORIGIN, assert_silence, cookie_secret,
                                image_bytes, next_message, png_b64)
+from test_knowledge import pack_for, slide_pdf
 
 
 class IsolationTests(HostedCase):
@@ -53,6 +54,26 @@ class IsolationTests(HostedCase):
         self.assertEqual(status["documents"], [])
         self.assertEqual(status["excerpts"], 0)
         self.assertEqual(self.workspace_b.knowledge.status()["documents"], [])
+
+    async def test_knowledge_pack_upload_is_private_to_the_uploader(self):
+        raw = slide_pdf()
+        a = await self.viewer(self.secret_a)
+        b = await self.viewer(self.secret_b)
+        await a.send(json.dumps({"type": "knowledge_begin"}))
+        await next_message(a, "knowledge_ack")
+        for name, content in (("Uni/knowledge-pack.json", pack_for(raw)), ("Uni/COMP/l4.pdf", raw)):
+            await a.send(json.dumps({"type": "knowledge_file_begin", "name": name}))
+            await next_message(a, "knowledge_ack")
+            await a.send(json.dumps({"type": "knowledge_chunk",
+                                     "data": base64.b64encode(content).decode("ascii")}))
+            await next_message(a, "knowledge_ack")
+            await a.send(json.dumps({"type": "knowledge_file_end"}))
+            await next_message(a, "knowledge_ack")
+        await a.send(json.dumps({"type": "knowledge_commit"}))
+        await next_message(a, "knowledge_progress")
+        self.assertEqual((await next_message(a, "knowledge_status"))["slides"], 2)
+        await b.send(json.dumps({"type": "knowledge_status"}))
+        self.assertEqual((await next_message(b, "knowledge_status"))["documents"], [])
 
     async def test_capture_request_goes_only_to_the_same_persons_phone(self):
         a_viewer = await self.viewer(self.secret_a)

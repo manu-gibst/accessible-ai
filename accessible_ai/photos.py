@@ -108,9 +108,9 @@ class PhotoStore:
         return [self.get(photo_id) for photo_id in host.get("photo_ids", [])[1:]
                 if any(item["id"] == photo_id for item in self.items)]
 
-    def complete_ai(self, photo_id, answer):
+    def complete_ai(self, photo_id, answer, knowledge_ids=()):
         item = self.get(photo_id)
-        item.update(ai_status="done", answer=answer, error="")
+        item.update(ai_status="done", answer=answer, error="", knowledge_ids=list(knowledge_ids))
         for member in self._members(item):
             member.update(state="Finished", ai_status="done", error="")
         item.setdefault("share_token", secrets.token_urlsafe(32))
