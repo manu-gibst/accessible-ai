@@ -11,11 +11,7 @@ from .claude import Claude
 LOGGER = logging.getLogger(__name__)
 DEFAULT_MODEL = "gpt-6.1-sol"
 DEFAULT_PROMPT = "Answer the question or task visible in this image. If it is unclear, explain what you can see and what information is missing."
-KNOWLEDGE_QUERY_PROMPT = (
-    "Read the attached image and write a short search query for finding relevant facts in "
-    "a document collection. Include the visible question, key terms, names, and numbers. "
-    "Do not answer the question. Return only the search query."
-)
+from .knowledge import KNOWLEDGE_QUERY_PROMPT, knowledge_context  # noqa: F401 (re-exported)
 
 
 def find_codex():
