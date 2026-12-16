@@ -142,6 +142,25 @@ Open the app page with your normal access token, select **Settings**, and upload
 
 When the extracted text is small, the model receives all of it with the image. For larger collections, the model first reads the image to form a search query; the app selects matching excerpts and sends those with the image for the final answer. Larger collections therefore use two model calls and can take longer. Scanned PDFs without selectable text need OCR before upload. Hosted uploads pass through Cloudflare and Contabo to this PC; this app does not configure storage on either relay.
 
+### Knowledge Packs (slides and long documents)
+
+A Knowledge Pack is a folder of PDFs (subfolders are fine) with one `knowledge-pack.json` at the top that records, for each slide or section, what it is about. The glossary is in [CONTEXT.md](CONTEXT.md). Packs let ClearLens answer from the right slide or section instead of searching loose text.
+
+1. In **Settings**, download the skill (`/downloads/build-knowledge-pack.zip`).
+2. Unzip it into `~/.claude/skills/`.
+3. In Claude Code on your computer, run `/_build-knowledge-pack <folder>`. It reads the PDFs with your own Claude Code and writes `knowledge-pack.json` into the folder. Run it again after changing a PDF; it re-reads only changed files.
+4. Open the app on a computer browser with your invite link, then use **Settings** > **Knowledge Base** > **Upload Folder** and choose that folder.
+
+Each person has one Knowledge Base, so an upload replaces it. An upload that is refused keeps the old Knowledge Base. The page shows the reason; the main ones are:
+
+- "<file> changed after the pack was built. Run /_build-knowledge-pack on the folder again; it re-reads only changed files."
+- "<file> looks like lecture slides but has no records. Run /_build-knowledge-pack on the folder first."
+- "<file> is listed in knowledge-pack.json but was not uploaded."
+- "<file> page N has no text layer and no transcription. Run /_build-knowledge-pack on the folder again."
+- "This knowledge-pack.json was made by a different version of the skill. Download the skill again from Settings and rebuild."
+
+The server never has a model read your slides or documents; the pack is built on your computer ([why](docs/adr/0001-knowledge-packs-built-client-side.md)). It does not keep the PDFs. It stores only the records and section text in `users/<id>/knowledge.json` and one picture per recorded slide in `users/<id>/knowledge-slides/`. There is no size cap; the admin page shows each person's Knowledge Base size on disk. When you ask a question, the model chooses slides and sections from the catalog, and follow-up questions reuse the first answer's slides and sections. Only OpenRouter receives slide pictures; other providers get the slide text.
+
 Tap **Capture photo** on the camera phone. The app holds that photo in memory and shows it under **Camera photo**, even if you open the token-protected page after capture. You can take another photo while AI works on the previous one; the newest pending photo replaces the previous pending photo. The earlier answer still arrives. Check the new preview or **Open full-size photo**, then press **Submit photo** after the current answer is ready to start the next AI request. **Discard photo** clears the pending photo. The page preserves photos up to 2048 pixels per side. Pending photos are lost if the PC app stops, and submitted photos stay only in open browser tabs until another photo or tab close. The token itself is never shown on the page.
 
 The earlier Quick Tunnel launcher below is a fallback only. It **redeploys the live Worker** to a temporary address, so the stable Contabo route will stop working until the Worker is deployed again with `DESKTOP_ORIGIN=https://manu-relay.wiphk.com`.
