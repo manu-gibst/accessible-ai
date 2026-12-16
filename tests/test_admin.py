@@ -93,7 +93,7 @@ class AdminTests(HostedCase):
         a = self.person(users, self.a["id"])
         self.assertEqual(
             set(a), {"id", "name", "created_at", "revoked", "is_owner", "devices",
-                     "answers_today", "answers_total", "photos", "bytes"})
+                     "answers_today", "answers_total", "photos", "bytes", "knowledge_bytes"})
         self.assertEqual((a["name"], a["answers_today"], a["answers_total"]), ("Amina", 2, 2))
         self.assertEqual(a["photos"], 1)
         self.assertGreater(a["bytes"], 0)
@@ -102,6 +102,15 @@ class AdminTests(HostedCase):
         b = self.person(users, self.b["id"])
         self.assertEqual((b["photos"], b["answers_total"]), (0, 0))
         self.assertTrue(self.person(users, "owner")["is_owner"])
+
+    async def test_admin_list_shows_each_knowledge_base_size(self):
+        folder = self.app.workspace_dir(self.a["id"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "knowledge.json").write_text("x" * 1234, encoding="utf-8")
+        admin = await self.admin()
+        users = await self.ask(admin, "admin_list")
+        self.assertEqual(self.person(users, self.a["id"])["knowledge_bytes"], 1234)
+        self.assertEqual(self.person(users, self.b["id"])["knowledge_bytes"], 0)
 
     async def test_admin_payloads_never_carry_photo_or_answer_content(self):
         photo = self.workspace_a.photos.add(normalize_image(image_bytes()))

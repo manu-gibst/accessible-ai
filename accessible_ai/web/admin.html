@@ -63,7 +63,7 @@ ul.devices{margin:0;padding-left:18px}
 <caption>People and their phones</caption>
 <thead><tr>
 <th scope="col">Name</th><th scope="col">Last seen</th><th scope="col">Devices</th>
-<th scope="col">Answers today / total</th><th scope="col">Photos</th><th scope="col">Size</th>
+<th scope="col">Answers today / total</th><th scope="col">Photos</th><th scope="col">Size</th><th scope="col">Knowledge Base</th>
 <th scope="col">Actions</th>
 </tr></thead>
 <tbody id="rows"></tbody>
@@ -206,6 +206,7 @@ ul.devices{margin:0;padding-left:18px}
       tr.appendChild(el('td', (u.answers_today || 0) + ' / ' + (u.answers_total || 0)));
       tr.appendChild(el('td', String(u.photos || 0)));
       tr.appendChild(el('td', size(u.bytes)));
+      tr.appendChild(el('td', size(u.knowledge_bytes)));
       var act = el('td');
       act.appendChild(action('New invite link', name, 'inv-' + u.id, { type: 'admin_new_invite', user_id: u.id }, false));
       if (!u.is_owner) {

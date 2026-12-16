@@ -21,7 +21,7 @@ from websockets.exceptions import ConnectionClosed
 from .accounts import OWNER_ID, AccountError
 from .pipeline import DEFAULT_PROMPT
 from .images import MAX_IMAGE_BYTES, MAX_PIXELS, StagedPhoto, normalize_image, preview_jpeg  # noqa: F401 (re-exported)
-from .knowledge import KnowledgeBase
+from .knowledge import KnowledgeBase, knowledge_bytes
 from .workspace import BUSY, MAX_LIVE_CHECKS, PAGE_CHECK_TIMEOUT, Workspace  # noqa: F401 (re-exported)
 
 
@@ -255,6 +255,7 @@ class Application:
             folder = self.data_dir / "users" / user["id"] if self.data_dir else None
             user["photos"], user["bytes"] = await asyncio.to_thread(folder_stats, folder) \
                 if folder else (0, 0)
+            user["knowledge_bytes"] = await asyncio.to_thread(knowledge_bytes, folder) if folder else 0
         await websocket.send(json.dumps({"type": "admin_users", "users": users}))
 
     async def admin_connection(self, websocket):
