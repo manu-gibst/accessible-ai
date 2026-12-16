@@ -421,6 +421,11 @@ class Application:
             }.get(file.suffix)
             if content_type is None:
                 return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
+        elif path == "/downloads/build-knowledge-pack.zip":
+            file = web_root / "downloads" / "build-knowledge-pack.zip"
+            if not file.is_file():
+                return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
+            content_type = "application/zip"
         else:
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
         body = file.read_bytes()

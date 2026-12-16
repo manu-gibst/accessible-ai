@@ -3,6 +3,7 @@ import base64
 import contextlib
 from io import BytesIO
 import json
+from pathlib import Path
 import re
 import tempfile
 import threading
@@ -62,6 +63,16 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Take a photo", response.text)
             self.assertNotIn("Pairing token", response.text)
             self.assertEqual(response.headers["Cache-Control"], "no-store")
+
+    async def test_skill_download_is_served_as_a_zip(self):
+        built = Path(__file__).parents[1] / "accessible_ai" / "web" / "downloads" / "build-knowledge-pack.zip"
+        if not built.is_file():
+            self.skipTest("Run the web-ui build to copy the skill zip into accessible_ai/web/downloads/.")
+        async with httpx.AsyncClient() as client:
+            response = await client.get(f"http://127.0.0.1:{self.port}/downloads/build-knowledge-pack.zip")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers["Content-Type"], "application/zip")
+            self.assertEqual(response.content, built.read_bytes())
 
     async def test_clearlens_page_and_its_static_files_are_served(self):
         async with httpx.AsyncClient() as client:
