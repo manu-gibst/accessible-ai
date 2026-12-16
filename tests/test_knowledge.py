@@ -76,3 +76,70 @@ class KnowledgeTests(unittest.TestCase):
         base = KnowledgeBase()
         with self.assertRaisesRegex(ValueError, "no selectable text"):
             base.replace([{"name": "scan.pdf", "data": base64.b64encode(output.getvalue()).decode()}])
+
+
+import hashlib
+import json as json_module
+from PIL import Image
+from unittest.mock import AsyncMock
+
+from accessible_ai.knowledge import KnowledgeUpload, knowledge_bytes
+from accessible_ai.packs import PackError
+
+
+def slide_pdf(count=2):
+    pages = [Image.new("RGB", (1600, 900), (255, 255, 255 - 50 * n)) for n in range(count)]
+    out = BytesIO()
+    pages[0].save(out, format="PDF", save_all=True, append_images=pages[1:])
+    return out.getvalue()
+
+
+def pack_for(raw, path="COMP/l4.pdf"):
+    return json_module.dumps({"format": 1, "files": [{
+        "path": path, "sha256": hashlib.sha256(raw).hexdigest(), "kind": "slides",
+        "title": "Lecture 4", "slides": [{"slide": 1, "title": "Gradient descent"},
+                                         {"slide": 2, "title": "Momentum"}]}]}).encode()
+
+
+def collect(files):
+    upload = KnowledgeUpload()
+    for name, raw in files.items():
+        upload.begin_file(name)
+        upload.append(base64.b64encode(raw).decode())
+        upload.finish_file()
+    return upload
+
+
+class PackUploadTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pack_upload_stores_records_and_pictures_and_replaces_the_old_ones(self):
+        raw = slide_pdf()
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "knowledge.json"
+            base = KnowledgeBase(path)
+            progress = AsyncMock()
+            status = await collect({"Uni/knowledge-pack.json": pack_for(raw), "Uni/COMP/l4.pdf": raw,
+                                    "Uni/notes.md": b"Momentum keeps a velocity."}).commit(base, progress)
+            self.assertEqual(status["documents"], ["Uni/notes.md", "Uni/COMP/l4.pdf"])
+            self.assertEqual((status["slides"], status["sections"]), (2, 0))
+            self.assertEqual(progress.await_args.args[0], {"type": "knowledge_progress", "done": 2, "total": 2})
+            reloaded = KnowledgeBase(path).snapshot
+            deck = reloaded.decks[0]
+            self.assertTrue(reloaded.slide_image(deck, deck["slides"][0]).startswith(b"\xff\xd8"))
+            self.assertGreater(knowledge_bytes(Path(directory)), 0)
+            old_folder = Path(directory) / "knowledge-slides" / deck["folder"]
+            await collect({"notes.md": b"Only notes now."}).commit(base)
+            self.assertFalse(old_folder.exists())
+            self.assertEqual(base.status()["slides"], 0)
+
+    async def test_refused_upload_keeps_the_old_knowledge_base(self):
+        base = KnowledgeBase()
+        base.replace([upload("keep.md", "Keep me.")])
+        with self.assertRaisesRegex(PackError, "no records"):
+            await collect({"l9.pdf": slide_pdf()}).commit(base)
+        self.assertEqual(base.status()["documents"], ["keep.md"])
+
+    def test_only_the_pack_file_may_be_json(self):
+        upload_ = KnowledgeUpload()
+        upload_.begin_file("Uni/knowledge-pack.json")
+        with self.assertRaisesRegex(ValueError, "Supported"):
+            KnowledgeUpload().begin_file("Uni/other.json")

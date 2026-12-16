@@ -474,8 +474,7 @@ class Workspace:
                         elif kind == "knowledge_file_end":
                             await asyncio.to_thread(knowledge_upload.finish_file)
                         else:
-                            status = await asyncio.to_thread(knowledge_upload.commit,
-                                                             self.knowledge)
+                            status = await knowledge_upload.commit(self.knowledge)
                             knowledge_upload = None
                             await websocket.send(json.dumps(status))
                             continue
