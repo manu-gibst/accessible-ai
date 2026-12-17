@@ -125,6 +125,48 @@ class HandshakeTests(HostedCase):
         phone = await self.phone(self.cam_a)
         self.assertIsNotNone(phone)
 
+    async def test_personal_link_opens_the_persons_workspace_without_a_cookie(self):
+        link = self.accounts.new_invite(self.a["id"])
+        photo = self.workspace_a.photos.add(normalize_image(image_bytes()))
+        async with connect(f"{self.base}?preview=1&key={link}") as viewer:
+            await viewer.send(json.dumps({"type": "gallery_list"}))
+            photos = (await next_message(viewer, "gallery_list"))["photos"]
+            self.assertEqual([p["id"] for p in photos], [photo["id"]])
+        before = len(self.accounts.device_ids(self.a["id"]))
+        async with connect(f"{self.base}?preview=1&key={link}"):  # any number of browsers
+            pass
+        self.assertEqual(len(self.accounts.device_ids(self.a["id"])), before)
+
+    async def test_personal_link_is_only_for_the_app_page(self):
+        link = self.accounts.new_invite(self.a["id"])
+        self.assertEqual(await self.status_of(f"{self.base}?key={link}"), 403)
+        self.assertEqual(await self.status_of(f"{self.base}?preview=1&admin=1&key={link}"), 403)
+        self.assertEqual(await self.status_of(f"{self.base}?preview=1&key=wrong"), 401)
+
+    async def test_a_new_link_disconnects_pages_open_with_the_old_one(self):
+        link = self.accounts.new_invite(self.a["id"])
+        viewer = await self.stack.enter_async_context(
+            connect(f"{self.base}?preview=1&key={link}"))
+        await next_message(viewer, "status")
+        admin = await self.stack.enter_async_context(
+            connect(f"{self.base}?admin=1&token={MASTER}"))
+        await admin.send(json.dumps({"type": "admin_new_invite", "user_id": self.a["id"]}))
+        await next_message(admin, "admin_invite")
+        await viewer.wait_closed()
+        self.assertEqual(viewer.close_code, 1008)
+        self.assertEqual(await self.status_of(f"{self.base}?preview=1&key={link}"), 401)
+
+    async def test_revoking_the_person_disconnects_link_pages(self):
+        link = self.accounts.new_invite(self.a["id"])
+        viewer = await self.stack.enter_async_context(
+            connect(f"{self.base}?preview=1&key={link}"))
+        await next_message(viewer, "status")
+        admin = await self.stack.enter_async_context(
+            connect(f"{self.base}?admin=1&token={MASTER}"))
+        await admin.send(json.dumps({"type": "admin_revoke_user", "user_id": self.a["id"]}))
+        await viewer.wait_closed()
+        self.assertEqual(viewer.close_code, 1008)
+
     async def test_master_token_still_works_without_origin(self):
         async with connect(f"{self.base}?preview=1&token={MASTER}") as viewer:
             self.assertEqual(json.loads(await viewer.recv())["type"], "status")

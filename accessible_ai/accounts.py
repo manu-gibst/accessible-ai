@@ -1,7 +1,8 @@
 """People, phones and sign-in codes for the hosted app. Secrets are stored only as hashes.
 
-An invite code never expires and can be used again and again; it stops working when the person
-is revoked or a newer invite replaces it. A camera pairing code works once within PAIRING_TTL.
+An invite code is the person's personal link: whoever has it opens that person's app, on any
+browser, with no sign-in step. It never expires and stops working when the person is revoked or
+a newer link replaces it. A camera pairing code works once within PAIRING_TTL.
 """
 
 from dataclasses import dataclass
@@ -150,6 +151,18 @@ class AccountStore:
                 "VALUES(?,?,?,?,?,?)",
                 (device.id, device.user_id, device.role, digest(device_secret), now, now))
             return device_secret, device
+
+    def link_user(self, secret):
+        """The person a personal link (a live invite code) belongs to, or None."""
+        if not isinstance(secret, str) or not secret:
+            return None
+        with self.lock:
+            row = self.db.execute(
+                "SELECT c.user_id FROM codes c JOIN users u ON u.id = c.user_id "
+                "WHERE c.hash=? AND c.kind='invite' AND c.used_at IS NULL "
+                "AND u.revoked_at IS NULL",
+                (digest(secret),)).fetchone()
+        return row["user_id"] if row else None
 
     def authenticate(self, secret):
         if not isinstance(secret, str) or not secret:

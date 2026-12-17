@@ -22,8 +22,10 @@ DEMO_TEXT = "This is a demo response"
 CAMERA_ARGS = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]
 
 
+KEY_JS = "(new URLSearchParams(location.search).get('key') ? '&key=' + encodeURIComponent(new URLSearchParams(location.search).get('key')) : '')"
+
 WS_ASK = """async ({message}) => await new Promise((resolve) => {
-  const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?preview=1');
+  const socket = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws?preview=1' + """ + KEY_JS + """);
   const types = []; let photos = -1;
   const done = () => { try { socket.close(); } catch (e) {} resolve({types, photos}); };
   socket.onopen = () => socket.send(JSON.stringify(message));
@@ -138,17 +140,22 @@ class MultiUserTests(unittest.TestCase):
     def add_person(self, admin, name):
         admin.get_by_label("Name", exact=True).fill(name)
         admin.get_by_role("button", name="Add person").click()
-        expect(admin.get_by_role("heading", name=f"Invite for {name}")).to_be_visible()
-        link = admin.get_by_role("textbox", name="Invite link").input_value()
-        self.assertRegex(link, r"^http://127\.0\.0\.1:\d+/join/[A-Za-z0-9_-]{20,}$")
+        expect(admin.get_by_role("heading", name=f"Personal link for {name}")).to_be_visible()
+        link = admin.get_by_role("textbox", name="Personal link").input_value()
+        self.assertRegex(link, r"^http://127\.0\.0\.1:\d+/\?key=[A-Za-z0-9_-]{20,}$")
         return link
 
     def join(self, link):
+        """Open a personal link in a fresh browser: the app opens at once, with no sign-in."""
         context, page = self.new_page()
         page.goto(link)
-        page.get_by_role("button", name="Open Accessible AI").click()
-        page.wait_for_url(self.origin + "/")
+        expect(page.get_by_role("button", name="Open settings")).to_be_visible()
+        self.assertEqual(context.cookies(), [])  # the link is the credential, not a cookie
         return context, page
+
+    @staticmethod
+    def key_of(link):
+        return link.split("?key=", 1)[1]
 
     def photo_count(self, user_dir):
         index = self.data_dir / "users" / user_dir / "photos" / "index.json"
@@ -176,11 +183,9 @@ class MultiUserTests(unittest.TestCase):
         expect(admin.get_by_role("rowheader", name="Amina")).to_be_visible()
         expect(admin.get_by_role("rowheader", name="Ben")).to_be_visible()
 
-        # --- both join in separate browser contexts ---
+        # --- both open their personal links in separate browsers ---
         amina_context, amina = self.join(amina_link)
         ben_context, ben = self.join(ben_link)
-        for page in (amina, ben):
-            expect(page.get_by_role("button", name="Open settings")).to_be_visible()
 
         # --- Amina uploads a photo and gets a demo answer ---
         amina.get_by_label("Upload multiple images").set_input_files(image_payload("a.png", "#268977"))
@@ -207,9 +212,18 @@ class MultiUserTests(unittest.TestCase):
         self.assertIn("error", reply["types"])
         reply = ben.evaluate(WS_ASK, {"message": {"type": "gallery_list"}})
         self.assertEqual(reply["photos"], 0)
-        # A viewer cookie cannot open the camera or admin sockets either.
-        self.assertEqual(ben.evaluate(WS_OPEN, "/ws?admin=1"), "closed")
-        self.assertEqual(ben.evaluate(WS_OPEN, "/ws"), "closed")
+        # A personal link cannot open the camera or admin sockets either.
+        ben_key = self.key_of(ben_link)
+        self.assertEqual(ben.evaluate(WS_OPEN, f"/ws?preview=1&admin=1&key={ben_key}"), "closed")
+        self.assertEqual(ben.evaluate(WS_OPEN, f"/ws?key={ben_key}"), "closed")
+        self.assertEqual(ben.evaluate(WS_OPEN, f"/ws?preview=1&key={ben_key}"), "open")
+
+        # --- anyone with Amina's link sees Amina's chats, in any browser ---
+        _, friend = self.join(amina_link)
+        self.assertEqual(friend.evaluate(WS_ASK, {"message": {"type": "gallery_list"}})["photos"], 1)
+        friend.get_by_role("button", name=re.compile(r"Open all AI chats")).click()
+        friend.get_by_role("list", name="AI chat history").get_by_role("button").first.click()
+        expect(friend.get_by_role("article", name=re.compile(DEMO_TEXT))).to_be_visible()
 
         # --- Amina's share page works with no cookies; a wrong token does not ---
         share_token = photo["share_token"]
@@ -266,32 +280,31 @@ class MultiUserTests(unittest.TestCase):
         expect(admin.get_by_role("rowheader", name="Ben (revoked)")).to_be_visible()
         self.assertEqual(amina.evaluate(WS_ASK, {"message": {"type": "gallery_list"}})["photos"], 2)
         expect(amina.get_by_role("heading", name="Access was removed.")).to_have_count(0)
-        # Ben's cookie no longer opens a socket. (A browser cannot tell a refused handshake from
+        # Ben's link no longer opens a socket. (A browser cannot tell a refused handshake from
         # an outage, so a page reload shows no special message; only a live socket gets the 1008.)
-        cookies = ben_context.cookies()
-        self.assertEqual(cookies[0]["name"], "__Host-aai")
-        reload_context, reload = self.new_page()
-        reload_context.add_cookies(cookies)
-        reload.goto(self.origin + "/")
-        self.assertEqual(reload.evaluate(WS_OPEN, "/ws?preview=1"), "closed")
-
-        # --- a revoked person's join link no longer works; a plain load never uses a link up ---
-        late_context, late = self.new_page()
+        _, late = self.new_page()
         late.goto(ben_link)
-        expect(late.get_by_role("button", name="Open Accessible AI")).to_be_enabled()
-        late.get_by_role("button", name="Open Accessible AI").click()
-        expect(late.get_by_role("status")).to_contain_text("This link no longer works")
-        self.assertEqual(late_context.cookies(), [])
+        self.assertEqual(late.evaluate(WS_OPEN, f"/ws?preview=1&key={ben_key}"), "closed")
+
+        # --- links sent before this change (/join/<code>) open the app the same way ---
         cara_link = self.add_person(admin, "Cara")
-        _, peek = self.new_page()
-        for _ in range(2):
-            peek.goto(cara_link)
-        _, cara = self.join(cara_link)
+        cara_context, cara = self.new_page()
+        cara.goto(f"{self.origin}/join/{self.key_of(cara_link)}")
+        cara.wait_for_url(cara_link)
         expect(cara.get_by_role("button", name="Open settings")).to_be_visible()
+        self.assertEqual(cara_context.cookies(), [])
+
+        # --- a new link for Cara disconnects pages open with the old one ---
+        admin.get_by_role("button", name="New personal link: Cara").click()
+        expect(cara.get_by_role("heading", name="Access was removed.")).to_be_visible()
+        new_cara_link = admin.get_by_role("textbox", name="Personal link").input_value()
+        self.assertNotEqual(new_cara_link, cara_link)
+        self.join(new_cara_link)
 
         # --- the server log holds no secrets ---
         log = self.server_log()
-        for secret in (self.token, share_token, amina_link.rsplit("/", 1)[1], pairing.rsplit("/", 1)[1]):
+        for secret in (self.token, share_token, self.key_of(amina_link),
+                       pairing.rsplit("/", 1)[1]):
             self.assertNotIn(secret, log)
         self.assertNotIn("__Host-aai", log)
         self.assertNotIn("Set-Cookie", log)
