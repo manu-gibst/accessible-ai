@@ -54,6 +54,26 @@ class AccountStoreTests(unittest.TestCase):
         self.assertNotEqual(other.id, device.id)
         self.assertEqual(self.store.authenticate(secret), device)
 
+    def test_personal_link_signs_in_as_the_person_without_making_a_device(self):
+        user = self.store.create_user("Amina")
+        link = self.store.new_invite(user["id"])
+        self.assertEqual(self.store.link_user(link), user["id"])
+        self.clock.now += 400 * 24 * 3600  # never expires
+        self.assertEqual(self.store.link_user(link), user["id"])
+        self.assertEqual(self.store.device_ids(user["id"]), [])
+
+    def test_personal_link_stops_when_replaced_revoked_or_unknown(self):
+        user = self.store.create_user("Amina")
+        old = self.store.new_invite(user["id"])
+        new = self.store.new_invite(user["id"])
+        self.assertIsNone(self.store.link_user(old))
+        self.assertEqual(self.store.link_user(new), user["id"])
+        self.assertIsNone(self.store.link_user(self.store.new_pairing(user["id"])))
+        for bad in ("", None, 5, "nope"):
+            self.assertIsNone(self.store.link_user(bad))
+        self.store.revoke_user(user["id"])
+        self.assertIsNone(self.store.link_user(new))
+
     def test_pairing_redeems_once(self):
         user = self.store.create_user("Amina")
         pairing = self.store.new_pairing(user["id"])

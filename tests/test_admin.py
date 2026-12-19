@@ -58,9 +58,11 @@ class AdminTests(HostedCase):
         users = await next_message(admin, "admin_users")
         self.assertEqual(invite["name"], "Chidi")
         self.assertNotIn("expires_in", invite)  # invites do not expire
-        self.assertTrue(invite["path"].startswith("/join/"))
+        self.assertTrue(invite["path"].startswith("/?key="))
         self.assertIn(invite["user_id"], [user["id"] for user in users["users"]])
-        secret, device = self.accounts.redeem(invite["path"].removeprefix("/join/"))
+        link = invite["path"].removeprefix("/?key=")
+        self.assertEqual(self.accounts.link_user(link), invite["user_id"])
+        secret, device = self.accounts.redeem(link)
         self.assertEqual((device.user_id, device.role), (invite["user_id"], "viewer"))
 
     async def test_bad_names_and_unknown_messages_are_errors(self):
@@ -81,7 +83,7 @@ class AdminTests(HostedCase):
         await admin.send(json.dumps({"type": "admin_new_invite", "user_id": self.a["id"]}))
         invite = await next_message(admin, "admin_invite")
         self.assertEqual((invite["user_id"], invite["name"]), (self.a["id"], "Amina"))
-        self.assertEqual(self.accounts.redeem(invite["path"].removeprefix("/join/"))[1].user_id,
+        self.assertEqual(self.accounts.link_user(invite["path"].removeprefix("/?key=")),
                          self.a["id"])
 
     async def test_admin_list_shape_and_usage_counts(self):

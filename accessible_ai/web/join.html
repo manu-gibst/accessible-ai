@@ -19,6 +19,11 @@ button:disabled{opacity:.6}#msg{margin-top:16px;min-height:1.5em}.bad{color:#b00
   var parts = location.pathname.split('/').filter(Boolean);
   var kind = parts[0], code = parts[1] || '';
   var camera = kind === 'pair';
+  if (!camera) {
+    // Older invite links: the code is now the person's personal link, so open the app with it.
+    location.replace('/?key=' + encodeURIComponent(code));
+    return;
+  }
   if (camera) {
     document.getElementById('lead').textContent = 'Tap the button to connect this phone. This link works once.';
     document.getElementById('title').textContent = 'Use this phone as the camera';

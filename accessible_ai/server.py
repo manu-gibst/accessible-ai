@@ -35,9 +35,19 @@ LOGGER = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class Identity:
     user_id: str
-    device_id: str | None  # None for the master token
+    device_id: str | None  # None for the master token and personal links
     role: str  # "viewer" | "camera" | "any" (master token) | "admin"
     admin: bool = False
+    link: bool = False  # signed in with the person's personal link
+
+    @property
+    def socket_key(self):
+        """Key in Application.device_sockets, so removing access can close live sockets."""
+        return link_socket_key(self.user_id) if self.link else self.device_id
+
+
+def link_socket_key(user_id):
+    return f"link:{user_id}"  # device ids are hex, so this never collides
 
 
 def cookie_value(header, name):
@@ -149,18 +159,19 @@ class Application:
             await websocket.close(1008, "Access was removed.")
             return
         self.connection_ids[websocket] = connection_id
-        if identity.device_id is not None:
-            self.device_sockets.setdefault(identity.device_id, set()).add(websocket)
+        socket_key = identity.socket_key
+        if socket_key is not None:
+            self.device_sockets.setdefault(socket_key, set()).add(websocket)
         try:
             await workspace.connection(websocket, connection_id, is_viewer)
         finally:
             self.connection_ids.pop(websocket, None)
-            if identity.device_id is not None:
-                sockets = self.device_sockets.get(identity.device_id)
+            if socket_key is not None:
+                sockets = self.device_sockets.get(socket_key)
                 if sockets is not None:
                     sockets.discard(websocket)
                     if not sockets:
-                        self.device_sockets.pop(identity.device_id, None)
+                        self.device_sockets.pop(socket_key, None)
 
     async def close_device(self, device_id):
         for socket in list(self.device_sockets.get(device_id, ())):
@@ -209,6 +220,15 @@ class Application:
             if wants_admin:
                 return Identity(OWNER_ID, None, "admin", admin=True)
             return Identity(OWNER_ID, None, "any")
+        is_viewer = (query.get("preview") or [""])[0] == "1"
+        link = (query.get("key") or [""])[0]
+        if link:  # the personal link is the credential: no cookie or Origin needed
+            user_id = self.accounts.link_user(link)
+            if user_id is None:
+                return HTTPStatus.UNAUTHORIZED
+            if wants_admin or not is_viewer:
+                return HTTPStatus.FORBIDDEN
+            return Identity(user_id, None, "viewer", link=True)
         secret = cookie_value(request.headers.get("Cookie", ""), COOKIE)
         device = self.accounts.authenticate(secret) if secret else None
         if device is None:
@@ -216,7 +236,6 @@ class Application:
         origin = request.headers.get("Origin", "")
         if not self.public_origin or origin != self.public_origin:
             return HTTPStatus.FORBIDDEN
-        is_viewer = (query.get("preview") or [""])[0] == "1"
         if wants_admin or (device.role == "viewer") != is_viewer:
             return HTTPStatus.FORBIDDEN
         return Identity(device.user_id, device.id, device.role)
@@ -288,6 +307,7 @@ class Application:
             if user_id not in known:
                 raise ValueError("That person does not exist.")
             await self.send_invite(websocket, user_id, known[user_id])
+            await self.close_device(link_socket_key(user_id))  # the old link stopped working
         elif kind == "admin_revoke_device":
             device_id = message.get("device_id")
             if not isinstance(device_id, str) or not self.accounts.revoke_device(device_id):
@@ -298,14 +318,14 @@ class Application:
                 raise ValueError("Choose a person.")
             device_ids = self.accounts.device_ids(user_id)
             self.accounts.revoke_user(user_id)
-            for device_id in device_ids:
+            for device_id in [*device_ids, link_socket_key(user_id)]:
                 await self.close_device(device_id)
         elif kind == "admin_delete_user":
             if not isinstance(user_id, str):
                 raise ValueError("Choose a person.")
             device_ids = self.accounts.device_ids(user_id)
             self.accounts.delete_user(user_id)
-            for device_id in device_ids:
+            for device_id in [*device_ids, link_socket_key(user_id)]:
                 await self.close_device(device_id)
             workspace = self.workspaces.pop(user_id, None)
             if workspace is not None:
@@ -321,7 +341,7 @@ class Application:
         code = self.accounts.new_invite(user_id)
         await websocket.send(json.dumps({
             "type": "admin_invite", "user_id": user_id, "name": name,
-            "path": f"/join/{code}",
+            "path": f"/?key={code}",
         }))
 
     def http_request(self, connection, request):

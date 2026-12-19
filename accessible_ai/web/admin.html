@@ -49,10 +49,10 @@ ul.devices{margin:0;padding-left:18px}
 </form>
 <div id="invite" hidden>
 <h3 id="invite-h" style="margin:0 0 8px;font-size:1.15rem"></h3>
-<label for="invite-link">Invite link</label>
+<label for="invite-link">Personal link</label>
 <input id="invite-link" type="text" readonly>
-<div><button id="copy-invite" type="button">Copy invite link</button></div>
-<p class="muted">Send this link to them. It works on any of their phones and does not expire. It stops working when you revoke them or make a new invite link for them.</p>
+<div><button id="copy-invite" type="button">Copy personal link</button></div>
+<p class="muted">This link opens their app straight away, on any phone or browser, with no sign-in. Anyone who has the link can see and use their photos and answers, so share it only with them. It does not expire. It stops working when you revoke them or make a new link for them, and pages open with the old link disconnect. Copy it now: it is not shown again.</p>
 </div>
 </section>
 
@@ -207,7 +207,7 @@ ul.devices{margin:0;padding-left:18px}
       tr.appendChild(el('td', String(u.photos || 0)));
       tr.appendChild(el('td', size(u.bytes)));
       var act = el('td');
-      act.appendChild(action('New invite link', name, 'inv-' + u.id, { type: 'admin_new_invite', user_id: u.id }, false));
+      act.appendChild(action('New personal link', name, 'inv-' + u.id, { type: 'admin_new_invite', user_id: u.id }, false));
       if (!u.is_owner) {
         if (!u.revoked) act.appendChild(action('Revoke person', name, 'rev-' + u.id, { type: 'admin_revoke_user', user_id: u.id }, true,
           'Revoke ' + name + '? All their phones are disconnected. Their data is kept.'));
@@ -224,7 +224,7 @@ ul.devices{margin:0;padding-left:18px}
   }
 
   function showInvite(m) {
-    document.getElementById('invite-h').textContent = 'Invite for ' + (m.name || 'this person');
+    document.getElementById('invite-h').textContent = 'Personal link for ' + (m.name || 'this person');
     inviteLink.value = location.origin + String(m.path || '');
     invite.hidden = false;
     say('Invite link ready for ' + (m.name || 'this person') + '.');
@@ -248,7 +248,7 @@ ul.devices{margin:0;padding-left:18px}
   });
   document.getElementById('copy-invite').addEventListener('click', function () {
     var text = inviteLink.value;
-    function done(ok) { say(ok ? 'Invite link copied.' : 'Could not copy. Select the link and copy it by hand.', !ok); }
+    function done(ok) { say(ok ? 'Personal link copied.' : 'Could not copy. Select the link and copy it by hand.', !ok); }
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
     else { inviteLink.select(); try { done(document.execCommand('copy')); } catch (e) { done(false); } }
   });

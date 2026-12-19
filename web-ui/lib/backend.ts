@@ -81,12 +81,20 @@ function accessToken(): string {
   return new URLSearchParams(window.location.search).get('token') ?? '';
 }
 
+/** The secret from a person's personal link (/?key=…), which signs this page in as them. */
+function personalKey(): string {
+  return new URLSearchParams(window.location.search).get('key') ?? '';
+}
+
 function socketUrl(options: { preview: boolean; backend: BackendMode }): string {
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws';
   const params = new URLSearchParams();
   if (options.preview) params.set('preview', '1');
   const token = accessToken();
   if (token) params.set('token', token);
+  // The server accepts a personal link only on the app page's own (preview) sockets.
+  const key = personalKey();
+  if (key && options.preview) params.set('key', key);
   if (options.backend === 'cloud') params.set('backend', 'cloud');
   return `${scheme}://${window.location.host}/ws?${params}`;
 }

@@ -134,7 +134,7 @@ For a demo without model calls or desktop hooks, add `--demo --no-desktop`. Keep
 
 ### People and accounts
 
-The hosted app supports several people. The owner opens `/admin` with the master token, adds a person and sends them a one-time invite link; each person gets their own photos, answers and knowledge base, and phones can be paired as cameras or revoked from the admin page. Identity comes only from the sign-in handshake; never add a message that takes a user id. Data layout and rollback are in [deploy/contabo/README.md](deploy/contabo/README.md).
+The hosted app supports several people. The owner opens `/admin` with the master token, adds a person and sends them their personal link (`/?key=…`), which opens their app on any browser with no sign-in and works for anyone who has it until the owner revokes the person or makes a new link; each person gets their own photos, answers and knowledge base, and phones can be paired as cameras or revoked from the admin page. Identity comes only from the sign-in handshake; never add a message that takes a user id. Data layout and rollback are in [deploy/contabo/README.md](deploy/contabo/README.md).
 
 ### Knowledge base for camera answers
 
