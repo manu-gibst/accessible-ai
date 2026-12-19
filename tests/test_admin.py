@@ -95,7 +95,7 @@ class AdminTests(HostedCase):
         a = self.person(users, self.a["id"])
         self.assertEqual(
             set(a), {"id", "name", "created_at", "revoked", "is_owner", "devices",
-                     "answers_today", "answers_total", "photos", "bytes"})
+                     "answers_today", "answers_total", "photos", "bytes", "link"})
         self.assertEqual((a["name"], a["answers_today"], a["answers_total"]), ("Amina", 2, 2))
         self.assertEqual(a["photos"], 1)
         self.assertGreater(a["bytes"], 0)

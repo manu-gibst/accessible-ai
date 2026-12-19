@@ -100,9 +100,13 @@ test('join, pairing and admin routes serve their static pages with security head
     assert.equal(response.status, 200);
     assert.equal(await response.text(), `page:${asset}`);
     assert.equal(response.headers.get('Cache-Control'), 'no-store');
-    assert.equal(response.headers.get('Referrer-Policy'), 'no-referrer');
+    const admin = path === '/admin';
+    assert.equal(response.headers.get('Referrer-Policy'), admin ? 'strict-origin' : 'no-referrer');
     assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
-    assert.match(response.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+    const csp = response.headers.get('Content-Security-Policy');
+    assert.match(csp, /frame-ancestors 'none'/);
+    // Only /admin may load Google sign-in.
+    assert.equal(csp.includes('https://accounts.google.com/gsi/client'), admin);
   }
   assert.deepEqual(requested, ['/join', '/join', '/admin']);
 });

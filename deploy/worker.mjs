@@ -1,3 +1,6 @@
+const PAGE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'";
+const ADMIN_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; img-src 'self' data: https://*.googleusercontent.com; base-uri 'none'; frame-ancestors 'none'";
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -69,11 +72,13 @@ export default {
     if (/^\/(?:join|pair)\/[^/]+$/.test(url.pathname)) assetRequest = new Request(new URL('/join', request.url), request);
     else if (url.pathname === '/admin') assetRequest = new Request(new URL('/admin', request.url), request);
     const response = await env.ASSETS.fetch(assetRequest);
+    const admin = url.pathname === '/admin';
     const headers = new Headers(response.headers);
     headers.set('Cache-Control', 'no-store');
-    headers.set('Referrer-Policy', 'no-referrer');
+    // Google sign-in on /admin needs the page origin as referrer, and its own frames.
+    headers.set('Referrer-Policy', admin ? 'strict-origin' : 'no-referrer');
     headers.set('X-Content-Type-Options', 'nosniff');
-    headers.set('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+    headers.set('Content-Security-Policy', admin ? ADMIN_CSP : PAGE_CSP);
     return new Response(response.body, { status: response.status, headers });
   },
 };
