@@ -29,6 +29,7 @@
   <video id="preview" autoplay muted playsinline></video>
   <div id="controls"><button id="capture" type="button" disabled>Capture photo</button><button id="lock-touch" type="button" disabled>Dim screen &amp; lock touch</button><p id="message" role="status">Allow camera access, then leave this page open.</p></div>
   <div id="touch-shield" hidden><p>Camera is still running. The screen must stay on. Android navigation gestures can still leave this page; use App pinning in Android settings to limit that.</p><button id="unlock-hold" type="button">Hold 2 seconds to unlock</button><p id="wake-status" role="status"></p></div>
+  <script src="/vendor/photo-resize.js"></script>
   <script>
     const connection = document.getElementById('connection');
     const message = document.getElementById('message');
@@ -45,6 +46,15 @@
     try { if (!requestedBackend && localStorage.getItem(backendKey) === 'cloud') backendMode = 'cloud'; } catch {}
     let socket, stream, frameTimer, reconnectTimer, sending = false, capturing = false, streamEnabled = false, registered = false;
     let wakeLock, unlockTimer;
+    let opened = false, failedBeforeOpen = 0, stopped = false;
+    const REMOVED_TEXT = 'This phone is no longer connected. Ask for a new pairing link.';
+    function stopForGood() {
+      stopped = true;
+      clearTimeout(reconnectTimer);
+      connection.textContent = 'Not connected';
+      message.textContent = REMOVED_TEXT;
+      button.disabled = true;
+    }
     function send(payload) {
       if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(payload));
     }
@@ -134,6 +144,7 @@
           canvas.getContext('2d').drawImage(video, 0, 0);
           blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', .9));
         }
+        blob = await window.resizePhotoForUpload(blob);
         if (!blob || blob.size > 10 * 1024 * 1024) throw new Error('Photo exceeds 10 MB. Try a lower camera resolution.');
         const thumb = document.createElement('canvas');
         thumb.width = 160; thumb.height = Math.round(160 * video.videoHeight / video.videoWidth);
@@ -146,6 +157,8 @@
     }
     function connect() {
       clearTimeout(reconnectTimer);
+      if (stopped) return;
+      opened = false;
       connection.textContent = 'Connecting…';
       const params = new URLSearchParams();
       if (token) params.set('token', token);
@@ -153,6 +166,7 @@
       const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
       socket = new WebSocket(`${scheme}://${location.host}/ws?${params}`);
       socket.onopen = () => {
+        opened = true; failedBeforeOpen = 0;
         connection.textContent = 'Connected';
         registerIfReady();
         updateButton();
@@ -169,8 +183,12 @@
         if (incoming.type === 'gallery_captured') message.textContent = 'Photo saved to the gallery.';
         if (incoming.type === 'error') message.textContent = incoming.message;
       };
-      socket.onclose = () => {
-        connection.textContent = 'Disconnected'; streamEnabled = false; registered = false; updateButton();
+      socket.onclose = event => {
+        streamEnabled = false; registered = false;
+        // Code 1008 means access was removed. A browser reports a refused handshake (401 or 403)
+        // only as a close without ever opening, so two such closes in a row count the same way.
+        if (event.code === 1008 || (!opened && ++failedBeforeOpen >= 2)) { stopForGood(); updateButton(); return; }
+        connection.textContent = 'Disconnected'; updateButton();
         reconnectTimer = setTimeout(connect, 2000);
       };
       socket.onerror = () => { connection.textContent = 'Connection failed'; };

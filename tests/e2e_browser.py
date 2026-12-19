@@ -27,6 +27,13 @@ ROOT = Path(__file__).resolve().parents[1]
 DEMO_RESPONSE = "This is a demo response. Each keypress types the next character."
 
 
+def register_phone(camera):
+    """Read the status, register as the phone camera, and return the stream_control reply."""
+    camera.recv(timeout=3)  # status
+    camera.send(json.dumps({"type": "camera_register", "source": "phone"}))
+    return json.loads(camera.recv(timeout=3))
+
+
 class BrowserTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -44,7 +51,6 @@ class BrowserTests(unittest.TestCase):
         cls.resources.append(cls.log.close)
         cls.process = subprocess.Popen(
             [sys.executable, "-m", "accessible_ai", "--demo", "--no-desktop",
-             "--manual-camera-submit",
              "--host", "127.0.0.1", "--port", str(port),
              "--knowledge-file", str(Path(cls.knowledge_temp.name) / "knowledge.json"),
              "--photo-dir", cls.photos_temp.name],
@@ -151,8 +157,7 @@ class BrowserTests(unittest.TestCase):
         expect(self.page.locator("#capture-screen")).to_be_visible()
         parsed = urlsplit(self.base_url)
         with connect(f"ws://{parsed.netloc}/ws?{parsed.query}") as camera:
-            camera.recv(timeout=3)  # status
-            self.assertEqual(json.loads(camera.recv(timeout=3)),
+            self.assertEqual(register_phone(camera),
                              {"type": "stream_control", "enabled": True})
             encoded = base64.b64encode(self.image["buffer"]).decode("ascii")
             jpeg = BytesIO()
@@ -199,7 +204,6 @@ class BrowserTests(unittest.TestCase):
     def test_second_phone_camera_stream_and_remote_capture(self):
         self.open_app()
         self.page.locator("#settings-toggle").click()
-        self.page.locator("#camera-source").select_option("phone")
         self.page.locator("#capture-mode-toggle").check()
         expect(self.page.locator("#remote-capture")).to_be_disabled()
         camera_context = self.browser.new_context(permissions=["camera"])
@@ -247,12 +251,12 @@ class BrowserTests(unittest.TestCase):
         self.assertGreaterEqual(self.page.locator("#response .katex").count(), 2)
         self.assertEqual(self.page.locator("#response img").count(), 0)
 
-    def test_wearable_photo_appears_on_open_page(self):
+    def test_upload_from_phone_appears_on_open_page(self):
         self.open_app()
         expect(self.page.locator("#camera-submit")).to_be_disabled()
         parsed = urlsplit(self.base_url)
         with connect(f"ws://{parsed.netloc}/ws?{parsed.query}") as camera:
-            camera.recv(timeout=3)
+            register_phone(camera)
             camera.send(json.dumps({
                 "type": "image",
                 "data": base64.b64encode(self.image["buffer"]).decode("ascii"),
@@ -274,7 +278,7 @@ class BrowserTests(unittest.TestCase):
         parsed = urlsplit(self.base_url)
         camera = connect(f"ws://{parsed.netloc}/ws?{parsed.query}")
         self.addCleanup(camera.close)
-        camera.recv(timeout=3)
+        register_phone(camera)
         camera.send(json.dumps({
             "type": "image", "data": base64.b64encode(png).decode("ascii"), "prompt": "",
         }))
@@ -318,7 +322,7 @@ class BrowserTests(unittest.TestCase):
     def test_staged_camera_photo_survives_page_open(self):
         parsed = urlsplit(self.base_url)
         with connect(f"ws://{parsed.netloc}/ws?{parsed.query}") as camera:
-            camera.recv(timeout=3)
+            register_phone(camera)
             camera.send(json.dumps({
                 "type": "image", "data": base64.b64encode(self.image["buffer"]).decode("ascii"),
                 "prompt": "",
@@ -329,13 +333,13 @@ class BrowserTests(unittest.TestCase):
             self.page.locator("#camera-submit").click()
             expect(self.page.locator("#response")).to_have_text(DEMO_RESPONSE)
 
-    def test_second_wearable_press_replaces_pending_photo(self):
+    def test_second_phone_photo_replaces_pending_photo(self):
         self.open_app()
         parsed = urlsplit(self.base_url)
         replacement = BytesIO()
         Image.new("RGB", (48, 32), "#b34128").save(replacement, "PNG")
         with connect(f"ws://{parsed.netloc}/ws?{parsed.query}") as camera:
-            camera.recv(timeout=3)
+            register_phone(camera)
             for content, expected_width in ((self.image["buffer"], 96),
                                             (replacement.getvalue(), 48)):
                 camera.send(json.dumps({
@@ -356,7 +360,7 @@ class BrowserTests(unittest.TestCase):
             "type": "image", "data": base64.b64encode(self.image["buffer"]).decode("ascii"),
         })
         with connect(f"ws://{parsed.netloc}/ws?{parsed.query}") as camera:
-            camera.recv(timeout=3)
+            register_phone(camera)
             camera.send(photo)
             expect(self.page.locator("#camera-discard")).to_be_enabled()
             self.page.locator("#camera-discard").click()

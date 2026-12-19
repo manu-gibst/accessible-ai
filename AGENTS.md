@@ -15,23 +15,22 @@ This Windows application turns a deliberate screen capture or phone upload into 
 - `accessible_ai/state.py`: generation and typing state machine.
 - `accessible_ai/desktop.py`, `typing_worker.py`, `clipboard.py`, `indicator.py`: Windows hooks, output pacing, paste, and progress dot.
 - `web-ui/`: the ClearLens AI phone interface (Next.js + Tailwind, static export). `lib/backend.ts` is the only code that talks to `/ws`; `lib/chats.ts` turns gallery photos into chats. Run `npm ci && npm run build` inside `web-ui/` to rebuild; it copies the export into `accessible_ai/web/` (`index.html`, `_next/`). Commit the rebuilt output so the Python app runs without Node. Never edit those generated files by hand.
-- `accessible_ai/page_check.py`, `page_detect.py`, `page_geometry.py`: page-framing check for staged photos (OpenCV). `server.py` sends its result as a `page_check` message after the preview; the classic page draws it as an overlay. Live preview frames (wearable, phone, and the browser camera via `page_probe`) are checked too: `page_live` messages carry the four corners, or `null`, and `web-ui/components/CameraPreviewView.tsx` draws the green outline (`PageOutline.tsx`). Advisory only; never blocks Snap or submission. Benchmark with `scripts/page_bench.py` on labeled photos kept in git-ignored `.runtime/quality-bench/`.
+- `accessible_ai/page_check.py`, `page_detect.py`, `page_geometry.py`: page-framing check for staged photos (OpenCV). `server.py` sends its result as a `page_check` message after the preview; the classic page draws it as an overlay. Live preview frames (phone, and the browser camera via `page_probe`) are checked too: `page_live` messages carry the four corners, or `null`, and `web-ui/components/CameraPreviewView.tsx` draws the green outline (`PageOutline.tsx`). Advisory only; never blocks Snap or submission. Benchmark with `scripts/page_bench.py` on labeled photos kept in git-ignored `.runtime/quality-bench/`.
 - `accessible_ai/web/classic.html`: the original single-file phone page, served at `/classic` as a fallback and covered by `tests/e2e_browser.py`. `phone-camera.html` is the second-phone camera page.
 - Design parts the backend cannot do yet are marked `UNIMPLEMENTED(<feature-id>)` in code and show an "Unimplemented" badge. Find them with `grep -rn "UNIMPLEMENTED" web-ui`.
 - `scripts/host_cloudflare.py`, `scripts/processes.py`, `deploy/`: optional public hosting and Worker proxy.
+- `accessible_ai/logs.py`: timestamped log format and one-line handshake failures. `--hosted` offers OpenRouter only and skips the Codex/Claude CLIs; `--data-dir` keeps all data in one folder.
+- `scripts/health_check.py`: probes the hosted app and restarts it with a restart budget. `scripts/check_public_ws.py`: sends a large message through the public WebSocket (needs `ACCESSIBLE_AI_TOKEN`; do not run it against the live URL as a routine test).
+- `deploy/contabo/`: systemd service and timer files, `env.example`, `install.sh`, `whatsapp/` (the server's own WhatsApp package and QR link script). Keep these files LF (`.gitattributes`).
 - `tests/`: unit, browser, proxy, hosted, and native Windows tests.
 
-## Wearable camera hardware
+## Camera
 
-A Seeed XIAO ESP32-S3 Sense wearable acts as another `/ws` client: on a button press it sends `{"type":"image","data":"<base64 JPEG>","prompt":""}`. The server stages that photo in memory for the browser's **Submit photo** button; only submission starts AI generation. The XIAO buzzes on the resulting status updates. It connects over plain `ws://` on a trusted LAN or `wss://` with `ACCESSIBLE_AI_TOKEN` when hosted. `wearable-camera-report.html` has the parts list, schematic and build stages.
+The phone is the only camera. A camera phone (`accessible_ai/web/phone-camera.html`) connects to `/ws`, sends `{"type":"camera_register","source":"phone"}`, then streams preview frames and sends photos. Any non-viewer connection must register first or the server answers "Register as the phone camera first." A registered phone's `image` message is always staged in memory for the browser's **Submit photo** button; only submission starts AI generation. `capture_photo` adds a photo to the gallery.
 
-Project skills in `.claude/skills/` (load the relevant one before hardware or firmware work):
+## Accounts
 
-- `wearable-camera-resources`: start here. Wiring, the firmware contract with this app, verified camera pins and settings, Wi-Fi failure reasons, power figures, and evaluations of external ESP32/electronics repos and tools.
-- `esp32-firmware-engineer`: ESP-IDF firmware engineering; for Arduino work, use its `references/` as checklists (power, USB console, panic triage). Third-party with no license, so it is gitignored and may be missing on other machines; reinstall with `npx skills add adamlipecz/esp32-firmware-engineer-skill --skill esp32-firmware-engineer`. Never commit it.
-- `esp32-debugging`: ESP32 crash, memory and peripheral triage (MIT, from laurigates/mcu-tinkering-lab). Its `just` commands belong to its source repo; use the Arduino IDE or `arduino-cli` instead.
-
-Firmware targets the Arduino IDE on Windows. Never commit Wi-Fi passwords or other device credentials.
+Hosted mode keeps people and phones in `accounts.db` (`accounts.py`, secrets stored only as hashes) and each person's photos and knowledge base under `users/<id>/` (the owner is `users/owner/`; `migrate.py` moves the old single-user layout once). A `Workspace` holds one person's state. Each person has a personal link, `/?key=<invite code>`: it is a bearer link, so anyone who has it opens that person's app on any browser with no sign-in and no device record; the app sends `key` only on its `preview=1` sockets. It never expires, and making a new link, revoking or deleting the person stops it and closes open sockets that used it. Older `/join/<code>` links redirect to it; camera phones still pair once with `/pair/<code>` and a device cookie. Identity comes only from the handshake (personal link, cookie or master token checked in `Application.identify`); never add a message that takes a user id, and never read one from a client message. PC mode has no accounts (`app.accounts is None`). `--hosted` requires `--public-url` and refuses `--photo-dir` and `--knowledge-file`.
 
 ## Development workflow
 
@@ -47,5 +46,6 @@ Firmware targets the Arduino IDE on Windows. Never commit Wi-Fi passwords or oth
 - Never print, commit, or copy API tokens or CLI authentication files. Provider subprocesses (Codex and the Claude fallback) should remain confined to temporary directories; Codex stays read-only and Claude only gets the `Read` tool.
 - Local mode has no login or pairing: anyone who can reach the endpoint can submit an image and see the current answer. Hosted mode requires the shared `ACCESSIBLE_AI_TOKEN`; the page URL needs `?token=…`. The static page itself is public. Do not describe local mode as authenticated or private.
 - Do not run `scripts/host_cloudflare.py` as a test: it can redeploy the live Worker at `manu.wiphk.com`. Use isolated demo/browser/Worker tests instead. Do not deploy or change DNS without explicit user direction.
+- The hosted app stores photos, chats, the knowledge base and the WhatsApp session on the Contabo server under `/var/lib/accessible-ai`. Never copy `/etc/accessible-ai/env`. Do not restart or redeploy the server service without the user's direction.
 - Hosting depends on a locally running Windows app and connector; the static page being online does not mean the backend is available.
 - Do not commit `.runtime/`, virtual environments, `node_modules/`, generated caches, credentials, or legacy handoff notes.

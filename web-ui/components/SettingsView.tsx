@@ -17,7 +17,6 @@ import { CAMERA_SOURCE_OPTIONS } from '@/lib/camera-sources';
 import {
   MAX_WHATSAPP_NUMBERS,
   WHATSAPP_NUMBER_PATTERN,
-  phoneCameraLink,
   type Backend,
 } from '@/lib/backend';
 import type { CameraSourceOption } from '@/lib/types';
@@ -115,12 +114,18 @@ export function SettingsView({
   };
 
   const handleCopyLink = async () => {
+    if (!backend.pairingLink) return;
     try {
-      await navigator.clipboard.writeText(phoneCameraLink(backendMode));
-      setLinkFeedback('Camera link copied. Open it on the other phone.');
+      await navigator.clipboard.writeText(backend.pairingLink);
+      setLinkFeedback('Link copied. Open it on the camera phone.');
     } catch {
-      setLinkFeedback('Could not copy. Open Settings on the PC page to get the link.');
+      setLinkFeedback('Could not copy. Select the link in the box and copy it by hand.');
     }
+  };
+
+  const handlePair = () => {
+    setLinkFeedback('');
+    backend.requestPairing();
   };
 
   return (
@@ -233,7 +238,7 @@ export function SettingsView({
         {cameraSource === 'paired-phone' && (
           <div className="flex flex-col gap-2 rounded-xl border border-[#2E3444] bg-[#0F1218] p-4">
             <p className="text-sm text-[#CBD5E1]">
-              On the other phone, open the camera link, allow camera access, and leave that page
+              Open the pairing link on the camera phone, allow camera access, and leave that page
               open. It needs HTTPS (such as your hosted address) to use the camera.
             </p>
             <p
@@ -246,17 +251,42 @@ export function SettingsView({
             </p>
             <button
               type="button"
-              onClick={handleCopyLink}
-              className="flex min-h-[48px] items-center justify-center gap-2 self-start rounded-xl border-2 border-[#2E3444] bg-[#1C202B] px-4 text-base font-semibold text-[#F8FAFC] hover:border-[#FACC15] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FACC15]"
+              onClick={handlePair}
+              disabled={backend.pairingPending || !backend.connected}
+              className="flex min-h-[48px] items-center justify-center gap-2 self-start rounded-xl border-2 border-[#2E3444] bg-[#1C202B] px-4 text-base font-semibold text-[#F8FAFC] hover:border-[#FACC15] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FACC15] disabled:opacity-60"
             >
-              <Copy className="h-5 w-5 text-[#FACC15]" aria-hidden="true" />
-              <span>Copy camera link</span>
+              <Camera className="h-5 w-5 text-[#FACC15]" aria-hidden="true" />
+              <span>{backend.pairingPending ? 'Getting link...' : 'Pair a camera phone'}</span>
             </button>
-            {linkFeedback && (
-              <p role="status" className="text-sm text-[#22C55E]">
-                {linkFeedback}
-              </p>
+            {backend.pairingLink && (
+              <div className="flex flex-col gap-2">
+                <label htmlFor="pairing-link" className="text-sm font-semibold text-[#F8FAFC]">
+                  Pairing link
+                </label>
+                <input
+                  id="pairing-link"
+                  type="text"
+                  readOnly
+                  value={backend.pairingLink}
+                  onFocus={(event) => event.currentTarget.select()}
+                  className="min-h-[48px] w-full rounded-xl border-2 border-[#2E3444] bg-[#090A0D] px-3 text-base text-[#F8FAFC] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FACC15]"
+                />
+                <button
+                  type="button"
+                  onClick={handleCopyLink}
+                  className="flex min-h-[48px] items-center justify-center gap-2 self-start rounded-xl border-2 border-[#2E3444] bg-[#1C202B] px-4 text-base font-semibold text-[#F8FAFC] hover:border-[#FACC15] focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-[#FACC15]"
+                >
+                  <Copy className="h-5 w-5 text-[#FACC15]" aria-hidden="true" />
+                  <span>Copy link</span>
+                </button>
+                <p className="text-sm text-[#CBD5E1]">
+                  Open this link on the camera phone within 10 minutes. It works once.
+                </p>
+              </div>
             )}
+            <p role="status" className="text-sm text-[#22C55E]">
+              {linkFeedback}
+            </p>
           </div>
         )}
       </div>

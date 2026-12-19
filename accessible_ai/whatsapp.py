@@ -12,6 +12,7 @@ import unicodedata
 MAX_RECIPIENTS = 5
 NUMBER = re.compile(r"\+[1-9][0-9]{7,14}\Z")
 DEFAULT_SKILL_SCRIPT = Path.home() / "hall17" / ".claude" / "skills" / "whatsapp" / "scripts" / "wa.js"
+AUTH_VARIABLE = "ACCESSIBLE_AI_WHATSAPP_AUTH"  # LocalAuth folder for the linked session
 
 
 def normalize_numbers(values):
@@ -33,9 +34,10 @@ def normalize_numbers(values):
 
 
 class WhatsAppDelivery:
-    def __init__(self, path=None, send=None, skill_script=None):
+    def __init__(self, path=None, send=None, skill_script=None, auth_dir=None):
         self.path = Path(path or Path(__file__).resolve().parents[1] / ".runtime" / "whatsapp-recipients.json")
         self.skill_script = Path(skill_script or os.environ.get("ACCESSIBLE_AI_WHATSAPP_SKILL", DEFAULT_SKILL_SCRIPT))
+        self.auth_dir = Path(auth_dir) if auth_dir else None
         self.send = send or self._send
         self.lock = asyncio.Lock()
         self.numbers = self._load()
@@ -87,10 +89,11 @@ class WhatsAppDelivery:
         if not isinstance(photo, bytes) or not photo:
             raise RuntimeError("WhatsApp photo is missing.")
         helper = Path(__file__).resolve().parents[1] / "scripts" / "whatsapp_send.cjs"
+        env = None if self.auth_dir is None else {**os.environ, AUTH_VARIABLE: str(self.auth_dir)}
         process = await asyncio.create_subprocess_exec(
             "node", str(helper), str(self.skill_script),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL, env=env,
         )
         payload = json.dumps({"number": number, "answer": answer,
                               "photo": base64.b64encode(photo).decode("ascii")}).encode("utf-8")

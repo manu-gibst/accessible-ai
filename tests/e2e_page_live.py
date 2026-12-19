@@ -41,10 +41,12 @@ class LiveOutlineBrowserTests(e2e_browser.BrowserTests):
         expect(self.page.get_by_role("region", name="Camera preview")).to_be_visible()
 
     def start_fake_camera(self, scene):
-        """A wearable stand-in that streams the same frame about five times a second."""
+        """A phone-camera stand-in that streams the same frame about five times a second."""
         parsed = urlsplit(self.base_url)
         camera = connect(f"ws://{parsed.netloc}/ws?{parsed.query}")
-        camera.recv(timeout=3)
+        camera.recv(timeout=3)  # status
+        camera.send(json.dumps({"type": "camera_register", "source": "phone"}))
+        camera.recv(timeout=3)  # stream_control
         frame = {"data": jpeg_frame(scene)}
         stop = threading.Event()
 

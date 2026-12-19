@@ -30,9 +30,8 @@ export interface ChatItem {
   error: string;
 }
 
-/** wearable = XIAO ESP32 camera, paired-phone = phone-camera.html, device-camera = this browser. */
+/** paired-phone = phone-camera.html, device-camera = this browser. */
 export type CameraSourceOption =
-  | 'wearable'
   | 'paired-phone'
   | 'device-camera';
 

@@ -18,7 +18,7 @@ export function AccessibleAiApp() {
   const [activeView, setActiveView] = useState<AppView>('camera');
   const [previousView, setPreviousView] =
     useState<Exclude<AppView, 'settings'>>('camera');
-  const [cameraSource, setCameraSource] = useState<CameraSourceOption>('wearable');
+  const [cameraSource, setCameraSource] = useState<CameraSourceOption>('paired-phone');
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [chatFilter, setChatFilter] = useState<ChatFilter>('all');
@@ -66,6 +66,17 @@ export function AccessibleAiApp() {
     setMobileDetailOpen(false);
     if (view === 'camera' || view === 'text') setPreviousView(view);
   };
+
+  if (backend.accessRemoved) {
+    return (
+      <main className="flex min-h-dvh w-full items-center justify-center bg-[#090A0D] p-6 text-[#F8FAFC]">
+        <div role="alert" className="max-w-md text-center">
+          <h1 className="text-2xl font-bold">Access was removed.</h1>
+          <p className="mt-3 text-lg">Ask the owner for a new invite.</p>
+        </div>
+      </main>
+    );
+  }
 
   return (
     <MotionConfig reducedMotion="user">

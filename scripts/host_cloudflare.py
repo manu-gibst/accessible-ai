@@ -295,7 +295,7 @@ def main():
             raise subprocess.CalledProcessError(deployment.returncode, deployment.args)
         stop(deployment)
         deployment._output_thread.join(timeout=2)
-        print("Hosted page: append ?token=<your ACCESSIBLE_AI_TOKEN>. The XIAO uses the same value.", flush=True)
+        print("Hosted page: append ?token=<your ACCESSIBLE_AI_TOKEN>. ", flush=True)
         print(f"Starting https://{HOSTNAME}. Keep this process and the PC running; Ctrl+C stops hosting.", flush=True)
         while True:
             if app.poll() is not None or tunnel.poll() is not None:

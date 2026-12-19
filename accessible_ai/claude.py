@@ -159,5 +159,28 @@ class ClaudeChat(Claude):
                        + ", ".join(paths) + ". Treat them as one set.")
         return await run_claude(command, str(folder), f"{reading}\n{prompt or DEFAULT_PROMPT}", self.timeout)
 
+    async def follow_up(self, chat_id, session_id, images, first_prompt, first_answer, turns,
+                        question):
+        """Another question in the same Claude Code session; Claude keeps the history."""
+        if not CHAT_SESSION_PATTERN.fullmatch(session_id or ""):
+            raise ValueError("Invalid session id.")
+        if self.demo:
+            return DEMO_CHAT_ANSWER
+        folder = self.chat_directory(chat_id)
+        if not folder.is_dir():
+            raise RuntimeError("This chat's Claude Code session is no longer on the PC.")
+        command = find_claude() + [
+            "-p", "--output-format", "json", "--tools", "Read",
+            "--allowedTools", "Read", "--strict-mcp-config",
+            "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "",
+            "--settings", '{"disableAllHooks":true}', "--disable-slash-commands",
+            "--resume", session_id, "--max-turns", "6",
+        ]
+        if self.model:
+            command += ["--model", self.model]
+        if self.effort:
+            command += ["--effort", self.effort]
+        return await run_claude(command, str(folder), question, self.timeout)
+
     def remove(self, chat_id):
         shutil.rmtree(self.chat_directory(chat_id), ignore_errors=True)

@@ -10,7 +10,7 @@ from websockets.asyncio.client import connect
 from websockets.asyncio.server import serve
 
 from accessible_ai.openai_api import KEY_VARIABLE, OPENROUTER_KEY_VARIABLE, OpenAIAnswer
-from accessible_ai.providers import ProviderSelector
+from accessible_ai.providers import HOSTED_CHOICES, ProviderSelector
 from accessible_ai.pipeline import CodexAnswer
 from accessible_ai.server import Application
 from accessible_ai.state import ResponseState
@@ -49,6 +49,20 @@ class OpenAITests(unittest.IsolatedAsyncioTestCase):
         urls = [part["image_url"]["url"] for part in parts[1:]]
         self.assertTrue(urls[0].startswith("data:image/jpeg;base64,"))
         self.assertTrue(urls[1].startswith("data:image/png;base64,"))
+
+    async def test_follow_up_replays_the_chat_in_order(self):
+        turns = [{"question": "Why?", "answer": "Because"}]
+        with patch("urllib.request.urlopen", return_value=reply("Then")) as opened:
+            answer = await OpenAIAnswer("m").follow_up(
+                "c", "s", [b"png1"], "Solve it", "First", turns, "And then?")
+        self.assertEqual(answer, "Then")
+        messages = json.loads(opened.call_args.args[0].data)["messages"]
+        self.assertEqual([m["role"] for m in messages],
+                         ["user", "assistant", "user", "assistant", "user"])
+        self.assertEqual(messages[0]["content"][0]["text"], "Solve it")
+        self.assertEqual(messages[0]["content"][1]["type"], "image_url")
+        self.assertEqual([m["content"] for m in messages[1:]],
+                         ["First", "Why?", "Because", "And then?"])
 
     async def test_http_error_is_reported_without_the_key(self):
         error = urllib.error.HTTPError("u", 401, "no", {}, io.BytesIO(
@@ -181,6 +195,50 @@ class ServerMessageTests(unittest.IsolatedAsyncioTestCase):
         finally:
             server.close()
             await server.wait_closed()
+
+
+class HostedSelectorTests(unittest.IsolatedAsyncioTestCase):
+    def make(self):
+        api = Mock()
+        api.name, api.model, api.available = "OpenRouter", "test/model", True
+        api.key_variable = "OPENROUTER_API_KEY"
+        api.ask = AsyncMock(return_value="api answer")
+        answers = Mock()
+
+        async def generate(image, prompt, knowledge=None, ask=None):
+            return await ask(image, prompt)
+
+        answers.generate = AsyncMock(side_effect=generate)
+        selector = ProviderSelector(answers, None, {"openrouter": api},
+                                    choices=HOSTED_CHOICES, default="openrouter")
+        return selector, api
+
+    def test_only_openrouter_is_offered_and_selected(self):
+        selector, _ = self.make()
+        status = selector.status()
+        self.assertEqual(status["selected"], "openrouter")
+        self.assertEqual([item["id"] for item in status["providers"]], ["openrouter"])
+        self.assertTrue(status["providers"][0]["available"])
+
+    def test_other_providers_are_refused(self):
+        selector, _ = self.make()
+        for choice in ("auto", "codex", "claude"):
+            with self.subTest(choice=choice):
+                with self.assertRaisesRegex(ValueError, "Unknown AI provider"):
+                    selector.select(choice)
+
+    async def test_requests_go_to_openrouter(self):
+        selector, api = self.make()
+        self.assertEqual(await selector.generate(b"image", "prompt"), "api answer")
+        api.ask.assert_awaited_once_with(b"image", "prompt")
+
+    def test_chats_use_openrouter(self):
+        selector, api = self.make()
+        self.assertIs(selector.chat_provider(), api)
+
+    def test_default_must_be_offered(self):
+        with self.assertRaises(ValueError):
+            ProviderSelector(Mock(), None, {}, choices=("openrouter",), default="auto")
 
 
 if __name__ == "__main__":

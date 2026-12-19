@@ -65,8 +65,7 @@ export function CameraPreviewView({
   const latestCollected = collected[collected.length - 1] ?? null;
 
   const sourceLabel = CAMERA_SOURCE_LABELS[cameraSource];
-  const streamSource =
-    cameraSource === 'wearable' ? 'wearable' : cameraSource === 'paired-phone' ? 'phone' : null;
+  const streamSource = cameraSource === 'paired-phone' ? 'phone' : null;
 
   // Ask the PC for the live preview of the chosen source while this screen is open.
   useEffect(() => {
@@ -137,8 +136,7 @@ export function CameraPreviewView({
     return () => clearTimeout(timer);
   }, [pageLive]);
 
-  const liveSource =
-    cameraSource === 'wearable' ? 'wearable' : cameraSource === 'paired-phone' ? 'phone' : 'device';
+  const liveSource = cameraSource === 'paired-phone' ? 'phone' : 'device';
   const outlineMedia =
     cameraSource === 'device-camera'
       ? { width: videoRef.current?.videoWidth ?? 0, height: videoRef.current?.videoHeight ?? 0 }
@@ -159,11 +157,7 @@ export function CameraPreviewView({
     connected &&
     !isSnapping &&
     !isSending &&
-    (cameraSource === 'paired-phone'
-      ? backend.phoneConnected
-      : cameraSource === 'device-camera'
-        ? hasPreview
-        : false); // The wearable is triggered by its own button.
+    (cameraSource === 'paired-phone' ? backend.phoneConnected : hasPreview);
 
   const handleFilesChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []);
@@ -238,11 +232,9 @@ export function CameraPreviewView({
         ? `${collected.length} ${collected.length === 1 ? 'picture' : 'pictures'} collected · Tap thumbnail to send to AI`
         : !connected
           ? 'Connecting to the PC...'
-          : cameraSource === 'wearable'
-            ? 'Press the wearable button to take a picture'
-            : cameraSource === 'paired-phone' && !phoneReady
-              ? 'Open the phone camera link from Settings on the other phone'
-              : serverMessage || 'Tap Snap to collect pictures');
+          : cameraSource === 'paired-phone' && !phoneReady
+            ? 'Open the phone camera link from Settings on the other phone'
+            : serverMessage || 'Tap Snap to collect pictures');
 
   return (
     <section
@@ -278,9 +270,7 @@ export function CameraPreviewView({
             </p>
             <p className="max-w-sm text-sm text-[#CBD5E1]">
               {deviceCameraError ||
-                (cameraSource === 'wearable'
-                  ? 'Waiting for the wearable camera stream. Press its button to save a photo.'
-                  : 'Waiting for the other phone. Open its camera link from Settings.')}
+                'Waiting for the other phone. Open its camera link from Settings.'}
             </p>
           </div>
         )}
@@ -432,11 +422,7 @@ export function CameraPreviewView({
               type="button"
               onClick={handleSnapClick}
               disabled={!canSnap}
-              aria-label={
-                cameraSource === 'wearable'
-                  ? 'Snap is disabled: press the wearable button to take a picture'
-                  : 'Snap picture into collection'
-              }
+              aria-label="Snap picture into collection"
               className={`group relative flex h-20 w-20 items-center justify-center rounded-full border-4 bg-[#090A0D] p-1.5 transition-transform duration-150 focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-[#FACC15] focus-visible:ring-offset-4 focus-visible:ring-offset-[#090A0D] ${
                 canSnap
                   ? 'border-[#FACC15] hover:scale-[1.03] active:scale-[0.95]'

@@ -14,7 +14,6 @@ import {
 import type { Backend } from '@/lib/backend';
 import type { ChatItem } from '@/lib/types';
 import { AnswerBody } from './AnswerBody';
-import { UnimplementedBadge } from './UnimplementedBadge';
 
 interface ChatDetailViewProps {
   chat: ChatItem | null;
@@ -27,11 +26,16 @@ export function ChatDetailView({ chat, backend, onBack }: ChatDetailViewProps) {
   const [imageError, setImageError] = useState(false);
   const threadEndRef = useRef<HTMLDivElement>(null);
 
-  const { fetchFullImage, finishPhoto, removePhoto } = backend;
+  const { fetchFullImage, finishPhoto, removePhoto, sendFollowUp } = backend;
+  const [followUp, setFollowUp] = useState('');
+  const [asking, setAsking] = useState(false);
   const chatId = chat?.id;
   const photo = backend.photos.find((item) => item.id === chatId);
   // Reading a finished answer marks the photo Finished on the PC, as the legacy page does on close.
   const needsFinish = photo?.state === 'Processing' && photo.ai_status === 'done';
+  // A follow-up needs a finished first answer, and the PC (not the cloud copy) to be connected.
+  const chatReady = photo?.ai_status === 'done' && !photo.merged_into;
+  const canAsk = Boolean(chat?.kind === 'photo' && chatReady && backend.connected && backend.backendMode === 'desktop' && !chat.processing && !asking);
   const needsFinishRef = useRef(false);
   needsFinishRef.current = needsFinish;
 
@@ -266,7 +270,7 @@ export function ChatDetailView({ chat, backend, onBack }: ChatDetailViewProps) {
                 className="h-5 w-5 animate-spin text-[#FACC15]"
                 aria-hidden="true"
               />
-              <span>AI is reading this photo...</span>
+              <span>{photo?.pending_question ? 'AI is answering your question...' : 'AI is reading this photo...'}</span>
             </div>
           )}
           {chat.error && !chat.processing && (
@@ -283,29 +287,47 @@ export function ChatDetailView({ chat, backend, onBack }: ChatDetailViewProps) {
         </div>
       </div>
 
-      {/* UNIMPLEMENTED(follow-up-chat): the backend answers one photo once; it has no
-          multi-turn conversation endpoint, so follow-up questions cannot be sent. */}
       <form
-        onSubmit={(event) => event.preventDefault()}
+        onSubmit={async (event) => {
+          event.preventDefault();
+          const question = followUp.trim();
+          if (!question || !canAsk) return;
+          setAsking(true);
+          const accepted = await sendFollowUp(chat.id, question);
+          setAsking(false);
+          if (accepted) setFollowUp('');
+        }}
         className="flex flex-col gap-2 border-t border-[#2E3444] pt-4"
-        noValidate
       >
-        <label htmlFor="continue-chat-input" className="flex items-center gap-2 text-sm text-[#94A3B8]">
-          Follow-up questions <UnimplementedBadge />
+        <label htmlFor="continue-chat-input" className="text-sm text-[#94A3B8]">
+          Ask a follow-up question
         </label>
+        {backend.lastError && !chat.processing && (
+          <p role="alert" className="text-sm text-[#FCA5A5]">{backend.lastError}</p>
+        )}
         <div className="flex items-stretch gap-3">
           <input
             id="continue-chat-input"
             type="text"
-            disabled
-            placeholder="Follow-up questions are not available yet"
+            value={followUp}
+            onChange={(event) => setFollowUp(event.target.value)}
+            maxLength={8000}
+            disabled={!canAsk}
+            autoComplete="off"
+            placeholder={
+              !chatReady
+                ? 'Available once the answer is ready'
+                : chat.processing || asking
+                  ? 'Waiting for the answer...'
+                  : 'Ask about this answer'
+            }
             className="min-h-[56px] flex-1 rounded-2xl border-2 border-[#2E3444] bg-[#14171F] px-4 text-base text-[#F8FAFC] placeholder:text-[#8E98AD] disabled:opacity-50 sm:text-lg"
           />
           <button
             type="submit"
-            disabled
-            aria-label="Send follow-up message (unimplemented)"
-            className="flex min-h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-2xl bg-[#FACC15] px-5 text-base font-bold text-[#090A0D] whitespace-nowrap shrink-0 opacity-40"
+            disabled={!canAsk || !followUp.trim()}
+            aria-label="Send follow-up question"
+            className="flex min-h-[56px] min-w-[56px] items-center justify-center gap-2 rounded-2xl bg-[#FACC15] px-5 text-base font-bold text-[#090A0D] whitespace-nowrap shrink-0 disabled:opacity-40"
           >
             <Send className="h-5 w-5" aria-hidden="true" />
             <span className="hidden sm:inline">Continue</span>
