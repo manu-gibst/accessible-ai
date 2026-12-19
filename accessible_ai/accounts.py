@@ -1,4 +1,7 @@
-"""People, phones and sign-in codes for the hosted app. Secrets are stored only as hashes.
+"""People, phones and sign-in codes for the hosted app.
+
+Device secrets, codes and admin sessions are stored only as hashes. Each person's current
+personal link is also kept readable in `links`, so the owner can copy it again from /admin.
 
 An invite code is the person's personal link: whoever has it opens that person's app, on any
 browser, with no sign-in step. It never expires and stops working when the person is revoked or
@@ -18,6 +21,7 @@ OWNER_ID = "owner"
 PAIRING_TTL = 600
 DEVICE_IDLE_LIMIT = 180 * 24 * 3600
 TOUCH_INTERVAL = 600
+ADMIN_SESSION_TTL = 30 * 24 * 3600
 MAX_NAME = 40
 
 SCHEMA = """
@@ -32,6 +36,10 @@ CREATE TABLE IF NOT EXISTS codes(
     hash TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('invite','pair')),
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at REAL NOT NULL, used_at REAL);
+CREATE TABLE IF NOT EXISTS links(
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE, secret TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS admin_sessions(
+    hash TEXT PRIMARY KEY, email TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS usage(
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, day TEXT NOT NULL,
     answers INTEGER NOT NULL, PRIMARY KEY(user_id, day));
@@ -117,7 +125,22 @@ class AccountStore:
             self.db.execute(
                 "UPDATE codes SET used_at=? WHERE user_id=? AND kind='invite' AND used_at IS NULL",
                 (self.clock(), user_id))
-            return self._new_code("invite", user_id, 0)  # expires_at is ignored for invites
+            return self._keep_link(user_id, self._new_code("invite", user_id, 0))
+
+    def _keep_link(self, user_id, secret):
+        self.db.execute("INSERT OR REPLACE INTO links(user_id, secret) VALUES(?,?)",
+                        (user_id, secret))
+        return secret
+
+    def personal_link(self, user_id):
+        """This person's current link, the same one every time. A person added before links
+        were kept gets a new one; their earlier link keeps working until revoked or replaced."""
+        with self.lock:
+            self._active_user(user_id)
+            row = self.db.execute("SELECT secret FROM links WHERE user_id=?", (user_id,)).fetchone()
+            if row is not None and self.link_user(row["secret"]) == user_id:
+                return row["secret"]
+            return self._keep_link(user_id, self._new_code("invite", user_id, 0))
 
     def new_pairing(self, user_id):
         return self._new_code("pair", user_id, self.clock() + PAIRING_TTL)
@@ -198,6 +221,33 @@ class AccountStore:
                             (now, user_id))
             self.db.execute("UPDATE codes SET used_at=? WHERE user_id=? AND used_at IS NULL",
                             (now, user_id))
+            self.db.execute("DELETE FROM links WHERE user_id=?", (user_id,))
+
+    def new_admin_session(self, email):
+        """A secret for the owner's admin cookie, after a Google sign-in."""
+        secret = secrets.token_urlsafe(32)
+        now = self.clock()
+        with self.lock:
+            self.db.execute("DELETE FROM admin_sessions WHERE expires_at<=?", (now,))
+            self.db.execute(
+                "INSERT INTO admin_sessions(hash, email, created_at, expires_at) VALUES(?,?,?,?)",
+                (digest(secret), email, now, now + ADMIN_SESSION_TTL))
+        return secret
+
+    def admin_session(self, secret):
+        """The email an admin cookie was issued to, or None when unknown or expired."""
+        if not isinstance(secret, str) or not secret:
+            return None
+        with self.lock:
+            row = self.db.execute(
+                "SELECT email FROM admin_sessions WHERE hash=? AND expires_at>?",
+                (digest(secret), self.clock())).fetchone()
+        return row["email"] if row else None
+
+    def end_admin_session(self, secret):
+        if isinstance(secret, str) and secret:
+            with self.lock:
+                self.db.execute("DELETE FROM admin_sessions WHERE hash=?", (digest(secret),))
 
     def delete_user(self, user_id):
         if user_id == OWNER_ID:

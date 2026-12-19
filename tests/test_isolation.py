@@ -140,7 +140,7 @@ class HandshakeTests(HostedCase):
     async def test_personal_link_is_only_for_the_app_page(self):
         link = self.accounts.new_invite(self.a["id"])
         self.assertEqual(await self.status_of(f"{self.base}?key={link}"), 403)
-        self.assertEqual(await self.status_of(f"{self.base}?preview=1&admin=1&key={link}"), 403)
+        self.assertIn(await self.status_of(f"{self.base}?preview=1&admin=1&key={link}"), {401, 403})
         self.assertEqual(await self.status_of(f"{self.base}?preview=1&key=wrong"), 401)
 
     async def test_a_new_link_disconnects_pages_open_with_the_old_one(self):

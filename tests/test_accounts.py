@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from accessible_ai.accounts import (
-    OWNER_ID, PAIRING_TTL, AccountError, AccountStore,
+    ADMIN_SESSION_TTL, OWNER_ID, PAIRING_TTL, AccountError, AccountStore,
 )
 
 
@@ -74,6 +74,45 @@ class AccountStoreTests(unittest.TestCase):
         self.store.revoke_user(user["id"])
         self.assertIsNone(self.store.link_user(new))
 
+    def test_personal_link_can_be_shown_again_and_follows_a_new_link(self):
+        user = self.store.create_user("Amina")
+        first = self.store.personal_link(user["id"])
+        self.assertEqual(self.store.personal_link(user["id"]), first)  # same link every time
+        self.assertEqual(self.store.link_user(first), user["id"])
+        newer = self.store.new_invite(user["id"])
+        self.assertEqual(self.store.personal_link(user["id"]), newer)
+        self.assertIsNone(self.store.link_user(first))
+
+    def test_personal_link_for_an_old_person_keeps_their_earlier_link_working(self):
+        user = self.store.create_user("Amina")
+        earlier = self.store.new_invite(user["id"])
+        self.store.db.execute("DELETE FROM links")  # as stored before links were kept
+        shown = self.store.personal_link(user["id"])
+        self.assertNotEqual(shown, earlier)
+        self.assertEqual(self.store.link_user(earlier), user["id"])
+        self.assertEqual(self.store.link_user(shown), user["id"])
+
+    def test_personal_link_is_gone_after_revoke(self):
+        user = self.store.create_user("Amina")
+        link = self.store.personal_link(user["id"])
+        self.store.revoke_user(user["id"])
+        self.assertIsNone(self.store.link_user(link))
+        with self.assertRaises(AccountError):
+            self.store.personal_link(user["id"])
+
+    def test_admin_sessions_expire_and_end(self):
+        secret = self.store.new_admin_session("owner@example.com")
+        self.assertEqual(self.store.admin_session(secret), "owner@example.com")
+        for bad in ("", None, "nope"):
+            self.assertIsNone(self.store.admin_session(bad))
+        self.store.end_admin_session(secret)
+        self.assertIsNone(self.store.admin_session(secret))
+        old = self.store.new_admin_session("owner@example.com")
+        self.clock.now += ADMIN_SESSION_TTL + 1
+        self.assertIsNone(self.store.admin_session(old))
+        stored = [row[0] for row in self.store.db.execute("SELECT hash FROM admin_sessions")]
+        self.assertNotIn(old, stored)  # only a hash is stored
+
     def test_pairing_redeems_once(self):
         user = self.store.create_user("Amina")
         pairing = self.store.new_pairing(user["id"])
@@ -109,17 +148,19 @@ class AccountStoreTests(unittest.TestCase):
         self.store.redeem(invite)  # an invite never expires
         self.store.redeem(invite)
 
-    def test_secrets_are_stored_only_as_hashes(self):
+    def test_device_and_pairing_secrets_are_stored_only_as_hashes(self):
+        # The personal link is kept readable on purpose (the owner copies it from /admin).
         user = self.store.create_user("Amina")
-        invite = self.store.new_invite(user["id"])
-        secret, _ = self.store.redeem(invite)
+        pairing = self.store.new_pairing(user["id"])
+        secret, _ = self.store.redeem(self.store.new_pairing(user["id"]))
+        session = self.store.new_admin_session("owner@example.com")
         self.store.close()
         raw = self.path.read_bytes()
-        for plain in (invite, secret):
+        for plain in (pairing, secret, session):
             self.assertNotIn(plain.encode(), raw)
         wal = Path(str(self.path) + "-wal")
         if wal.exists():
-            for plain in (invite, secret):
+            for plain in (pairing, secret, session):
                 self.assertNotIn(plain.encode(), wal.read_bytes())
         self.store = AccountStore(self.path, clock=self.clock)
 

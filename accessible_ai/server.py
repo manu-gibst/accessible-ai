@@ -18,7 +18,8 @@ from websockets.http11 import Response
 from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 
-from .accounts import OWNER_ID, AccountError
+from .accounts import ADMIN_SESSION_TTL, OWNER_ID, AccountError
+from .google_auth import GoogleLoginError
 from .pipeline import DEFAULT_PROMPT
 from .images import MAX_IMAGE_BYTES, MAX_PIXELS, StagedPhoto, normalize_image, preview_jpeg  # noqa: F401 (re-exported)
 from .knowledge import KnowledgeBase
@@ -27,6 +28,10 @@ from .workspace import BUSY, MAX_LIVE_CHECKS, PAGE_CHECK_TIMEOUT, Workspace  # n
 
 MAX_AI_REQUESTS = 4
 COOKIE = "__Host-aai"
+PAGE_CSP = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+ADMIN_CSP = ("default-src 'self'; "
+             "script-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; frame-src https://accounts.google.com/gsi/; connect-src 'self' https://accounts.google.com/gsi/; img-src 'self' data: https://*.googleusercontent.com; base-uri 'none'; frame-ancestors 'none'")
+ADMIN_COOKIE = "__Host-aai-admin"  # the owner's admin session after a Google sign-in
 COOKIE_MAX_AGE = 15552000
 USER_ID_PATTERN = re.compile(r"[0-9a-f]{12}")
 LOGGER = logging.getLogger(__name__)
@@ -39,6 +44,8 @@ class Identity:
     role: str  # "viewer" | "camera" | "any" (master token) | "admin"
     admin: bool = False
     link: bool = False  # signed in with the person's personal link
+    email: str | None = None  # the owner's Google email for an admin session
+    session: str | None = None  # the admin session secret, so Sign out can end it
 
     @property
     def socket_key(self):
@@ -83,7 +90,8 @@ class Application:
     def __init__(self, state, provider, capture=None, prompt=DEFAULT_PROMPT, token="",
                  knowledge=None, photos=None, whatsapp=None,
                  share_origin=None, page_checker=None, live_checker=None, chat_provider=None, selector=None,
-                 accounts=None, workspace_factory=None, public_url=None, data_dir=None):
+                 accounts=None, workspace_factory=None, public_url=None, data_dir=None,
+                 google=None):
         self.provider = provider
         self.chat_provider = chat_provider  # ClaudeChat: gallery chats become Claude Code sessions
         self.selector = selector  # ProviderSelector: the live AI provider choice, or None
@@ -94,6 +102,7 @@ class Application:
         self.page_checker = page_checker  # bytes -> PageCheck, or None to disable the check
         self.live_checker = live_checker  # JPEG bytes -> 4 corner fractions or None (live outline)
         self.accounts = accounts  # AccountStore, or None in legacy single-user mode
+        self.google = google  # GoogleVerifier for the owner's admin sign-in, or None
         self.workspace_factory = workspace_factory  # user_id -> Workspace (hosted mode)
         self.public_url = public_url
         parts = urlsplit(public_url) if public_url else None
@@ -146,11 +155,19 @@ class Application:
             await websocket.send(json.dumps({"type": "joined", "role": join[1].role}))
             await websocket.close(1000)
             return
+        if getattr(websocket, "aai_admin_config", False):
+            # Public settings the admin page needs before anyone signs in.
+            await websocket.send(json.dumps({
+                "type": "admin_config",
+                "google_client_id": self.google.client_id if self.google else "",
+            }))
+            await websocket.close(1000)
+            return
         identity = getattr(websocket, "aai_identity", None)
         if identity is None:  # connection() served without http_request (some tests)
             identity = Identity(OWNER_ID, None, "any")
         if identity.admin:
-            await self.admin_connection(websocket)
+            await self.admin_connection(websocket, identity)
             return
         is_viewer = (parse_qs(urlsplit(websocket.request.path).query).get("preview") or []) == ["1"]
         try:
@@ -221,6 +238,14 @@ class Application:
                 return Identity(OWNER_ID, None, "admin", admin=True)
             return Identity(OWNER_ID, None, "any")
         is_viewer = (query.get("preview") or [""])[0] == "1"
+        if wants_admin:  # the owner's Google session cookie
+            session = cookie_value(request.headers.get("Cookie", ""), ADMIN_COOKIE)
+            email = self.accounts.admin_session(session) if session else None
+            if email is None:
+                return HTTPStatus.UNAUTHORIZED
+            if not self.public_origin or request.headers.get("Origin", "") != self.public_origin:
+                return HTTPStatus.FORBIDDEN
+            return Identity(OWNER_ID, None, "admin", admin=True, email=email, session=session)
         link = (query.get("key") or [""])[0]
         if link:  # the personal link is the credential: no cookie or Origin needed
             user_id = self.accounts.link_user(link)
@@ -245,6 +270,30 @@ class Application:
         if join is not None and response.status_code == 101:
             response.headers["Set-Cookie"] = (
                 f"{COOKIE}={join[0]}; Max-Age={COOKIE_MAX_AGE}; Path=/; Secure; HttpOnly; SameSite=Strict")
+        identity = getattr(connection, "aai_identity", None)
+        if (getattr(connection, "aai_new_admin_session", False) and identity is not None
+                and response.status_code == 101):
+            response.headers["Set-Cookie"] = (
+                f"{ADMIN_COOKIE}={identity.session}; Max-Age={ADMIN_SESSION_TTL}; Path=/; "
+                "Secure; HttpOnly; SameSite=Strict")
+
+    async def google_sign_in(self, connection, request, credential):
+        """Admin handshake carrying a Google ID token: the owner gets an admin session."""
+        if self.accounts is None or self.google is None:
+            return connection.respond(HTTPStatus.NOT_FOUND, "Google sign-in is not set up.\n")
+        if not self.public_origin or request.headers.get("Origin", "") != self.public_origin:
+            return connection.respond(HTTPStatus.FORBIDDEN, "Forbidden\n")
+        try:
+            email = await asyncio.to_thread(self.google.owner, credential)
+        except GoogleLoginError:
+            LOGGER.info("admin Google sign-in refused")
+            return connection.respond(HTTPStatus.UNAUTHORIZED, "Unauthorized\n")
+        session = await asyncio.to_thread(self.accounts.new_admin_session, email)
+        connection.aai_identity = Identity(OWNER_ID, None, "admin", admin=True,
+                                           email=email, session=session)
+        connection.aai_new_admin_session = True
+        LOGGER.info("admin Google sign-in accepted")
+        return None
 
     def find_share(self, token):
         """The PhotoStore that owns this share token, or None. The token is the credential."""
@@ -274,16 +323,28 @@ class Application:
             folder = self.data_dir / "users" / user["id"] if self.data_dir else None
             user["photos"], user["bytes"] = await asyncio.to_thread(folder_stats, folder) \
                 if folder else (0, 0)
+            # The link is in the list so the page can copy it at once (Safari only allows a
+            # clipboard write right in the click, not after a server round trip).
+            user["link"] = None if user["revoked"] else \
+                f"/?key={self.accounts.personal_link(user['id'])}"
         await websocket.send(json.dumps({"type": "admin_users", "users": users}))
 
-    async def admin_connection(self, websocket):
+    async def admin_connection(self, websocket, identity=None):
         LOGGER.info("admin connection opened")
         try:
+            await websocket.send(json.dumps({
+                "type": "admin_hello", "email": identity.email if identity else None}))
             async for raw in websocket:
                 try:
                     message = json.loads(raw)
                     if not isinstance(message, dict):
                         raise ValueError("Expected an admin message.")
+                    if message.get("type") == "admin_sign_out":
+                        if identity is not None and identity.session:
+                            await asyncio.to_thread(self.accounts.end_admin_session,
+                                                    identity.session)
+                        await websocket.close(1000, "Signed out.")
+                        return
                     await self.admin_message(websocket, message)
                 except (ValueError, TypeError) as error:  # AccountError is a ValueError
                     await websocket.send(json.dumps({"type": "error", "message": str(error)}))
@@ -344,10 +405,18 @@ class Application:
             "path": f"/?key={code}",
         }))
 
-    def http_request(self, connection, request):
+    async def http_request(self, connection, request):
         path = urlsplit(request.path).path
         if path == "/ws" and request.headers.get("Upgrade", "").lower() == "websocket":
-            code = (parse_qs(urlsplit(request.path).query).get("join") or [""])[0]
+            query = parse_qs(urlsplit(request.path).query)
+            if (query.get("admin") or [""])[0] == "1":
+                if (query.get("config") or [""])[0] == "1":
+                    connection.aai_admin_config = True
+                    return None
+                credential = (query.get("google") or [""])[0]
+                if credential:
+                    return await self.google_sign_in(connection, request, credential)
+            code = (query.get("join") or [""])[0]
             if code and self.accounts is not None:
                 try:
                     connection.aai_join = self.accounts.redeem(code)
@@ -443,11 +512,14 @@ class Application:
         else:
             return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
         body = file.read_bytes()
+        admin = file.name == "admin.html"
         return Response(200, "OK", Headers({
             "Content-Type": content_type, "Content-Length": str(len(body)),
-            "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
+            "Cache-Control": "no-store",
+            # Google sign-in on /admin needs the page origin as referrer, and its own frames.
+            "Referrer-Policy": "strict-origin" if admin else "no-referrer",
             "X-Content-Type-Options": "nosniff",
-            "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+            "Content-Security-Policy": ADMIN_CSP if admin else PAGE_CSP,
         }), body)
 
 

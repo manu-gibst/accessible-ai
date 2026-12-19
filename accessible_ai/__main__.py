@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 from .accounts import AccountStore
 from .claude import ClaudeChat, find_claude
+from .google_auth import GoogleVerifier
 from .logs import configure_logging
 from .openai_api import OPENROUTER_KEY_VARIABLE, OpenAIAnswer
 from .pipeline import CodexAnswer, DEFAULT_MODEL, DEFAULT_PROMPT, find_codex
@@ -98,6 +99,25 @@ def validate_public_url(value):
     return value.rstrip("/")
 
 
+GOOGLE_CLIENT_VARIABLE = "ACCESSIBLE_AI_GOOGLE_CLIENT_ID"
+OWNER_EMAIL_VARIABLE = "ACCESSIBLE_AI_OWNER_EMAIL"
+
+
+def google_login(environ=os.environ):
+    """The owner's Google admin sign-in from the environment, or None when it is not set up.
+    The owner email lives only in the server environment, never in the (public) code."""
+    client_id = environ.get(GOOGLE_CLIENT_VARIABLE, "").strip()
+    owner_email = environ.get(OWNER_EMAIL_VARIABLE, "").strip()
+    if not client_id and not owner_email:
+        return None
+    if not client_id or not owner_email:
+        raise ValueError(f"Set both {GOOGLE_CLIENT_VARIABLE} and {OWNER_EMAIL_VARIABLE} "
+                         "for Google admin sign-in, or neither.")
+    if "@" not in owner_email:
+        raise ValueError(f"{OWNER_EMAIL_VARIABLE} must be an email address.")
+    return GoogleVerifier(client_id, owner_email)
+
+
 def build_app(options):
     paths = data_paths(options)
     accounts = None
@@ -161,7 +181,8 @@ def build_app(options):
                        accounts=accounts,
                        public_url=options.public_url if accounts is not None else None,
                        workspace_factory=workspace_factory if accounts is not None else None,
-                       data_dir=options.data_dir if accounts is not None else None)
+                       data_dir=options.data_dir if accounts is not None else None,
+                       google=google_login() if accounts is not None else None)
     holder.append(app)  # the factory needs the Application, which is built after it
     return app
 
@@ -201,6 +222,9 @@ async def run(options):
             print(f"  {protocol}://{address}:{options.port}/", flush=True)
     if options.public_url:
         print(f"Public URL: {options.public_url.rstrip('/')}/", flush=True)
+    if options.hosted:
+        print("Admin Google sign-in: " + ("on" if app.google else "off (owner token only)"),
+              flush=True)
     if not options.hosted:
         print("Top-right: capture | Bottom-left: start/resume | Ctrl+V: paste remainder | Escape: pause | Ctrl+C here: quit", flush=True)
     if options.demo:

@@ -19,6 +19,8 @@ from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 DEMO_TEXT = "This is a demo response"
+SCREENSHOTS = ROOT / ".runtime" / "screens"
+SCREENSHOTS.mkdir(parents=True, exist_ok=True)  # git-ignored; for looking at the layout
 CAMERA_ARGS = ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]
 
 
@@ -140,8 +142,14 @@ class MultiUserTests(unittest.TestCase):
     def add_person(self, admin, name):
         admin.get_by_label("Name", exact=True).fill(name)
         admin.get_by_role("button", name="Add person").click()
-        expect(admin.get_by_role("heading", name=f"Personal link for {name}")).to_be_visible()
-        link = admin.get_by_role("textbox", name="Personal link").input_value()
+        expect(admin.get_by_role("listitem", name=name)).to_be_visible()
+        return self.copy_link(admin, name)
+
+    def copy_link(self, admin, name):
+        """Press the person's Copy link button and read what landed on the clipboard."""
+        admin.get_by_role("button", name=f"Copy link: {name}").click()
+        expect(admin.get_by_role("button", name=f"Copy link: {name}")).to_contain_text("Copied")
+        link = admin.evaluate("navigator.clipboard.readText()")
         self.assertRegex(link, r"^http://127\.0\.0\.1:\d+/\?key=[A-Za-z0-9_-]{20,}$")
         return link
 
@@ -162,26 +170,31 @@ class MultiUserTests(unittest.TestCase):
         return len(json.loads(index.read_text(encoding="utf-8"))) if index.exists() else 0
 
     def test_two_people(self):
-        # --- admin: a wrong token never shows people ---
+        # --- admin: no session shows the Google sign-in screen, never the people ---
+        _, gate = self.new_page()
+        gate.goto(self.origin + "/admin")
+        expect(gate.get_by_role("heading", name="Owner sign-in")).to_be_visible()
+        expect(gate.get_by_text("Google sign-in is not set up on the server yet.")).to_be_visible()
+        self.assertEqual(gate.get_by_role("heading", name="People").is_visible(), False)
+        gate.screenshot(path=str(SCREENSHOTS / "admin-signin.png"))
+        # --- a wrong owner token (the hidden fallback) never shows people either ---
         _, wrong = self.new_page()
-        wrong.goto(self.origin + "/admin")
-        wrong.get_by_label("Owner token").fill("w" * 43)
-        wrong.get_by_role("button", name="Connect").click()
-        expect(wrong.get_by_role("status").first).to_contain_text("not accepted")
-        self.assertEqual(wrong.get_by_role("heading", name="People").count(), 0)
-        self.assertEqual(wrong.get_by_role("table").count(), 0)
+        wrong.goto(self.origin + "/admin?token=" + "w" * 43)
+        expect(wrong.get_by_text("That owner token was not accepted.")).to_be_visible()
+        self.assertNotIn("token=", wrong.url)  # the token is taken off the address bar
+        self.assertEqual(wrong.get_by_role("heading", name="People").is_visible(), False)
 
-        # --- admin: create Amina and Ben (keyboard-reachable form and buttons) ---
-        _, admin = self.new_page()
-        admin.goto(self.origin + "/admin")
-        admin.get_by_label("Owner token").fill(self.token)
-        admin.get_by_label("Owner token").press("Enter")
+        # --- admin: create Amina and Ben; Copy link copies each person's link ---
+        _, admin = self.new_page(permissions=["clipboard-read", "clipboard-write"])
+        admin.goto(self.origin + "/admin?token=" + self.token)
         expect(admin.get_by_role("heading", name="People")).to_be_visible()
+        self.assertNotIn(self.token, admin.url)
         amina_link = self.add_person(admin, "Amina")
         ben_link = self.add_person(admin, "Ben")
         self.assertNotEqual(amina_link, ben_link)
-        expect(admin.get_by_role("rowheader", name="Amina")).to_be_visible()
-        expect(admin.get_by_role("rowheader", name="Ben")).to_be_visible()
+        self.assertEqual(self.copy_link(admin, "Amina"), amina_link)  # the same link every time
+        self.assertEqual(admin.get_by_role("button", name=re.compile("New personal link")).count(), 0)
+        admin.screenshot(path=str(SCREENSHOTS / "admin-mobile.png"), full_page=True)
 
         # --- both open their personal links in separate browsers ---
         amina_context, amina = self.join(amina_link)
@@ -274,10 +287,12 @@ class MultiUserTests(unittest.TestCase):
 
         # --- admin revokes Ben; Ben is cut off, Amina is not ---
         admin.on("dialog", lambda dialog: dialog.accept())
+        admin.get_by_role("listitem", name="Ben").get_by_text(re.compile("and more")).click()
         admin.get_by_role("button", name="Revoke person: Ben").click()
         expect(ben.get_by_role("heading", name="Access was removed.")).to_be_visible()
         expect(ben.get_by_role("button", name="Open settings")).to_have_count(0)
-        expect(admin.get_by_role("rowheader", name="Ben (revoked)")).to_be_visible()
+        expect(admin.get_by_role("listitem", name="Ben")).to_contain_text("Revoked")
+        expect(admin.get_by_role("button", name="Copy link: Ben")).to_have_count(0)
         self.assertEqual(amina.evaluate(WS_ASK, {"message": {"type": "gallery_list"}})["photos"], 2)
         expect(amina.get_by_role("heading", name="Access was removed.")).to_have_count(0)
         # Ben's link no longer opens a socket. (A browser cannot tell a refused handshake from
@@ -294,12 +309,11 @@ class MultiUserTests(unittest.TestCase):
         expect(cara.get_by_role("button", name="Open settings")).to_be_visible()
         self.assertEqual(cara_context.cookies(), [])
 
-        # --- a new link for Cara disconnects pages open with the old one ---
-        admin.get_by_role("button", name="New personal link: Cara").click()
-        expect(cara.get_by_role("heading", name="Access was removed.")).to_be_visible()
-        new_cara_link = admin.get_by_role("textbox", name="Personal link").input_value()
-        self.assertNotEqual(new_cara_link, cara_link)
-        self.join(new_cara_link)
+        # --- copying Cara's link again changes nothing for her open page ---
+        self.assertEqual(self.copy_link(admin, "Cara"), cara_link)
+        expect(cara.get_by_role("heading", name="Access was removed.")).to_have_count(0)
+        admin.set_viewport_size({"width": 1200, "height": 900})
+        admin.screenshot(path=str(SCREENSHOTS / "admin-desktop.png"), full_page=True)
 
         # --- the server log holds no secrets ---
         log = self.server_log()

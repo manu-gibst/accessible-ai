@@ -1,258 +1,471 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
-<title>Accessible AI admin</title>
+<meta name="theme-color" content="#090A0D">
+<title>ClearLens AI · Admin</title>
 <style>
-:root{color-scheme:light}
-body{font-family:system-ui,sans-serif;background:#fff;color:#000;max-width:1000px;margin:0 auto;padding:24px 16px;font-size:1.1rem;line-height:1.45}
-h1{font-size:1.8rem;margin:0 0 12px}h2{font-size:1.35rem;margin:28px 0 10px}
-label{display:block;font-weight:700;margin:12px 0 6px}
-input[type=text],input[type=password]{font:inherit;padding:12px;border:3px solid #000;border-radius:8px;width:100%;max-width:480px;background:#fff;color:#000}
-button{font:inherit;font-weight:700;min-height:48px;padding:10px 18px;border-radius:8px;border:3px solid #000;background:#fff;color:#000;cursor:pointer;margin:4px 6px 4px 0}
-button.primary{background:#0b2f9f;color:#fff}
-button.danger{border-color:#8a0010;color:#8a0010}
-button:disabled{opacity:.55;cursor:not-allowed}
-:focus-visible{outline:4px solid #b35900;outline-offset:3px}
-#status{margin:16px 0;padding:12px;border:3px solid #000;border-radius:8px;min-height:1.5em;font-weight:700}
-#status.bad{border-color:#8a0010;color:#8a0010}
-table{border-collapse:collapse;width:100%;margin-top:8px}
-caption{text-align:left;font-weight:700;padding:6px 0}
-th,td{border:2px solid #000;padding:8px;text-align:left;vertical-align:top}
-th{background:#e6e6e6}
-ul.devices{margin:0;padding-left:18px}
-.muted{color:#333}
-#invite[hidden],#login[hidden],#main[hidden]{display:none}
-#invite{border:3px solid #000;border-radius:8px;padding:12px;margin-top:16px}
-#invite input{max-width:none}
+@font-face{font-family:"Jakarta";src:url(/_next/static/media/plus-jakarta-sans-latin-wght-normal.be6419ff.woff2) format("woff2");font-weight:200 800;font-display:swap}
+@font-face{font-family:"DM Sans";src:url(/_next/static/media/dm-sans-latin-wght-normal.bfe8c811.woff2) format("woff2");font-weight:100 1000;font-display:swap}
+@font-face{font-family:"JB Mono";src:url(/_next/static/media/jetbrains-mono-latin-wght-normal.a865edea.woff2) format("woff2");font-weight:100 800;font-display:swap}
+:root{
+  color-scheme:dark;
+  --bg:#090A0D;--panel:#0F1218;--card:#14171F;--raised:#1C202B;--line:#262B38;--line-strong:#3A4152;
+  --text:#F8FAFC;--soft:#CBD5E1;--muted:#94A3B8;
+  --accent:#FACC15;--accent-hi:#FDE047;--on-accent:#090A0D;
+  --danger:#FCA5A5;--danger-bg:#2A1416;--ok:#86EFAC;
+  --display:"Jakarta","DM Sans",ui-sans-serif,system-ui,sans-serif;
+  --body:"DM Sans",ui-sans-serif,system-ui,sans-serif;
+  --mono:"JB Mono",ui-monospace,"Cascadia Mono",Consolas,monospace;
+  --r:18px;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0;min-height:100vh;background:var(--bg);color:var(--text);
+  font-family:var(--body);font-size:17px;line-height:1.5;
+  background-image:
+    radial-gradient(1200px 520px at 85% -10%,rgba(250,204,21,.10),transparent 60%),
+    linear-gradient(rgba(250,204,21,.035) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(250,204,21,.035) 1px,transparent 1px);
+  background-size:auto,32px 32px,32px 32px;background-attachment:fixed;
+}
+[hidden]{display:none!important}
+.wrap{max-width:1080px;margin:0 auto;padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left))}
+:focus-visible{outline:3px solid var(--accent);outline-offset:3px;border-radius:10px}
+button{font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* top bar */
+.bar{display:flex;align-items:center;gap:12px;padding:6px 0 18px}
+.mark{width:34px;height:34px;border-radius:10px;background:var(--accent);display:grid;place-items:center;flex:none;box-shadow:0 0 0 4px rgba(250,204,21,.14)}
+.mark::after{content:"";width:12px;height:12px;border-radius:50%;background:var(--bg);box-shadow:0 0 0 3px var(--bg),0 0 0 5px var(--accent)}
+.brand{font-family:var(--display);font-weight:800;font-size:1.05rem;letter-spacing:-.01em;line-height:1.1}
+.brand small{display:block;font-family:var(--mono);font-weight:500;font-size:.68rem;letter-spacing:.16em;text-transform:uppercase;color:var(--accent)}
+.who{margin-left:auto;display:flex;align-items:center;gap:8px;min-width:0}
+.who-email{font-size:.82rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:34vw}
+.btn-ghost{min-height:44px;padding:0 14px;border-radius:12px;border:1px solid var(--line-strong);background:transparent;color:var(--soft);font-weight:600;font-size:.9rem}
+.btn-ghost:hover{border-color:var(--muted);color:var(--text)}
+
+/* status line */
+.status{display:flex;align-items:center;gap:10px;font-family:var(--mono);font-size:.78rem;letter-spacing:.04em;color:var(--muted);margin:0 0 18px;min-height:1.5em}
+.status::before{content:"";width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
+.status.live::before{background:var(--ok);box-shadow:0 0 0 4px rgba(134,239,172,.15)}
+.status.bad{color:var(--danger)}.status.bad::before{background:var(--danger)}
+
+/* sign-in */
+.gate{min-height:calc(100vh - 140px);display:grid;place-items:center}
+.gate-card{width:100%;max-width:420px;background:linear-gradient(180deg,var(--card),var(--panel));border:1px solid var(--line);border-radius:28px;padding:36px 26px 30px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.55);position:relative;overflow:hidden}
+.gate-card::before{content:"";position:absolute;inset:0 0 auto;height:4px;background:var(--accent)}
+.gate h1{font-family:var(--display);font-weight:800;font-size:1.9rem;letter-spacing:-.025em;line-height:1.1;margin:18px 0 8px}
+.gate p{color:var(--soft);margin:0 auto 26px;max-width:30ch}
+.gate .mark{width:56px;height:56px;border-radius:16px;margin:0 auto}
+.gate .mark::after{width:18px;height:18px}
+.gbtn{display:flex;justify-content:center;min-height:44px}
+.gate-note{font-size:.85rem;color:var(--muted);margin-top:18px!important;margin-bottom:0!important}
+.gate-note.bad{color:var(--danger)}
+
+/* summary */
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 14px 12px}
+.stat b{display:block;font-family:var(--mono);font-weight:700;font-size:1.45rem;line-height:1.1;color:var(--text)}
+.stat span{font-size:.75rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+
+/* add form */
+.add{display:flex;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:10px;margin-bottom:26px}
+.add label{flex:1;min-width:0}
+.add input{width:100%;min-height:52px;border:1px solid var(--line-strong);background:var(--bg);color:var(--text);border-radius:12px;padding:0 14px;font:inherit}
+.add input::placeholder{color:#64748B}
+.add input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(250,204,21,.22)}
+.btn{min-height:52px;padding:0 20px;border-radius:12px;border:0;background:var(--accent);color:var(--on-accent);font-weight:800;font-family:var(--display);letter-spacing:-.01em;display:inline-flex;align-items:center;justify-content:center;gap:8px;white-space:nowrap}
+.btn:hover{background:var(--accent-hi)}
+.btn:active{transform:translateY(1px)}
+.btn svg{width:18px;height:18px;flex:none}
+
+/* people */
+.head{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 12px}
+.head h2{font-family:var(--display);font-weight:800;font-size:1.35rem;letter-spacing:-.02em;margin:0}
+.head span{font-family:var(--mono);font-size:.78rem;color:var(--muted)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;list-style:none;margin:0;padding:0}
+@media (min-width:760px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.summary{grid-template-columns:repeat(4,1fr)}}
+.empty{border:1px dashed var(--line-strong);border-radius:var(--r);padding:28px;text-align:center;color:var(--muted)}
+
+.person{position:relative;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px;display:flex;flex-direction:column;gap:14px;animation:rise .42s cubic-bezier(.2,.7,.2,1) both;animation-delay:calc(var(--i,0) * 45ms)}
+.person.owner{border-color:rgba(250,204,21,.45);box-shadow:inset 0 0 0 1px rgba(250,204,21,.08)}
+.person.revoked{opacity:.62}
+.person.fresh{border-color:var(--accent);box-shadow:0 0 0 4px rgba(250,204,21,.18)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.top{display:flex;align-items:center;gap:12px;min-width:0}.top>div:last-child{min-width:0}
+.avatar{width:44px;height:44px;border-radius:14px;background:var(--raised);border:1px solid var(--line-strong);display:grid;place-items:center;font-family:var(--display);font-weight:800;font-size:1.05rem;color:var(--accent);flex:none}
+.name{font-family:var(--display);font-weight:800;font-size:1.15rem;letter-spacing:-.015em;line-height:1.2;margin:0;overflow-wrap:anywhere}
+.seen{font-size:.82rem;color:var(--muted)}
+.badge{display:inline-block;vertical-align:2px;margin-left:6px;font-family:var(--mono);font-size:.62rem;font-weight:700;letter-spacing:.12em;text-transform:uppercase;padding:3px 7px;border-radius:999px;background:rgba(250,204,21,.14);color:var(--accent)}
+.badge.off{background:var(--danger-bg);color:var(--danger)}
+.nums{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--line);border:1px solid var(--line);border-radius:12px;overflow:hidden;margin:0}
+.nums div{background:var(--panel);padding:10px 8px}
+.nums dt{font-size:.66rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.nums dd{margin:2px 0 0;font-family:var(--mono);font-weight:700;font-size:1rem}
+.copy{width:100%}
+.copy.done{background:var(--ok)}
+.linkline{display:block;font-family:var(--mono);font-size:.72rem;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:-6px;user-select:all}
+
+details.more{border-top:1px solid var(--line);padding-top:10px}
+details.more summary{list-style:none;display:flex;align-items:center;justify-content:space-between;min-height:44px;cursor:pointer;color:var(--soft);font-weight:600;font-size:.92rem;border-radius:10px}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::after{content:"";width:9px;height:9px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translate(-3px,-3px);transition:transform .2s}
+details.more[open] summary::after{transform:rotate(225deg)}
+.devices{list-style:none;margin:6px 0 12px;padding:0;display:grid;gap:8px}
+.devices li{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 8px 8px 12px;font-size:.88rem}
+.devices li .d{flex:1;min-width:0}
+.devices li .d b{display:block;font-weight:700}
+.devices li .d span{color:var(--muted);font-size:.8rem}
+.none{color:var(--muted);font-size:.88rem;margin:6px 0 12px}
+.danger-row{display:flex;flex-wrap:wrap;gap:8px}
+.btn-danger{min-height:44px;padding:0 14px;border-radius:12px;border:1px solid rgba(252,165,165,.4);background:var(--danger-bg);color:var(--danger);font-weight:700;font-size:.88rem}
+.btn-danger:hover{border-color:var(--danger)}
+.btn-small{min-height:40px;padding:0 12px;font-size:.82rem}
+
+.toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom));transform:translate(-50%,20px);background:var(--text);color:var(--bg);font-weight:700;padding:12px 18px;border-radius:14px;box-shadow:0 12px 40px rgba(0,0,0,.5);opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:calc(100vw - 32px);text-align:center;z-index:5}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.bad{background:var(--danger);color:#1a0505}
+
+@media (max-width:520px){
+  body{font-size:16px}
+  .who-email{display:none}
+  .add{flex-direction:column}
+  .add .btn{width:100%}
+  .summary .stat:nth-child(4){display:none}
+  .stat b{font-size:1.25rem}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style></head><body>
-<main>
-<h1>Accessible AI admin</h1>
-<div id="status" role="status" aria-live="polite">Not connected.</div>
+<div class="wrap">
 
-<section id="login" aria-labelledby="login-h">
-<h2 id="login-h">Sign in</h2>
-<form id="login-form">
-<label for="token">Owner token</label>
-<input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false">
-<div><button class="primary" type="submit">Connect</button></div>
-</form>
+<header class="bar">
+  <div class="mark" aria-hidden="true"></div>
+  <div class="brand">ClearLens AI<small>Owner admin</small></div>
+  <div class="who" id="who" hidden>
+    <span class="who-email" id="who-email"></span>
+    <button class="btn-ghost" id="sign-out" type="button">Sign out</button>
+  </div>
+</header>
+
+<p class="status" id="status" role="status" aria-live="polite">Checking your session…</p>
+
+<section class="gate" id="gate" aria-labelledby="gate-h" hidden>
+  <div class="gate-card">
+    <div class="mark" aria-hidden="true"></div>
+    <h1 id="gate-h">Owner sign-in</h1>
+    <p>Sign in with the owner's Google account to manage people and their links.</p>
+    <div class="gbtn" id="google-button"></div>
+    <p class="gate-note" id="gate-note" aria-live="polite"></p>
+    <p class="gate-note bad" id="gate-config" aria-live="polite"></p>
+  </div>
 </section>
 
-<div id="main" hidden>
-<section aria-labelledby="add-h">
-<h2 id="add-h">Add a person</h2>
-<form id="add-form">
-<label for="person-name">Name</label>
-<input id="person-name" type="text" autocomplete="off" maxlength="60">
-<div><button class="primary" type="submit">Add person</button></div>
-</form>
-<div id="invite" hidden>
-<h3 id="invite-h" style="margin:0 0 8px;font-size:1.15rem"></h3>
-<label for="invite-link">Personal link</label>
-<input id="invite-link" type="text" readonly>
-<div><button id="copy-invite" type="button">Copy personal link</button></div>
-<p class="muted">This link opens their app straight away, on any phone or browser, with no sign-in. Anyone who has the link can see and use their photos and answers, so share it only with them. It does not expire. It stops working when you revoke them or make a new link for them, and pages open with the old link disconnect. Copy it now: it is not shown again.</p>
-</div>
-</section>
+<main id="main" hidden>
+  <div class="summary" aria-label="Totals">
+    <div class="stat"><b id="sum-people">0</b><span>People</span></div>
+    <div class="stat"><b id="sum-today">0</b><span>Answers today</span></div>
+    <div class="stat"><b id="sum-photos">0</b><span>Photos</span></div>
+    <div class="stat"><b id="sum-size">0 KB</b><span>Storage</span></div>
+  </div>
 
-<section aria-labelledby="people-h">
-<h2 id="people-h">People</h2>
-<p id="empty" class="muted" hidden>No people yet.</p>
-<table id="people" hidden>
-<caption>People and their phones</caption>
-<thead><tr>
-<th scope="col">Name</th><th scope="col">Last seen</th><th scope="col">Devices</th>
-<th scope="col">Answers today / total</th><th scope="col">Photos</th><th scope="col">Size</th>
-<th scope="col">Actions</th>
-</tr></thead>
-<tbody id="rows"></tbody>
-</table>
-</section>
-</div>
+  <form class="add" id="add-form" aria-labelledby="add-h">
+    <h2 id="add-h" class="sr-only">Add a person</h2>
+    <label><span class="sr-only">Name</span>
+      <input id="person-name" type="text" autocomplete="off" maxlength="40" placeholder="New person's name" aria-label="Name"></label>
+    <button class="btn" type="submit">
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      Add person</button>
+  </form>
+
+  <section aria-labelledby="people-h">
+    <div class="head"><h2 id="people-h">People</h2><span id="people-count"></span></div>
+    <p class="empty" id="empty" hidden>No people yet. Add someone above to get their personal link.</p>
+    <ul class="grid" id="people" aria-labelledby="people-h"></ul>
+  </section>
 </main>
+
+</div>
+<div class="toast" id="toast" role="alert" aria-live="assertive"></div>
 <script>
 (function () {
   'use strict';
-  var KEY = 'aai-admin-token';
-  var statusEl = document.getElementById('status');
-  var loginSection = document.getElementById('login');
-  var mainSection = document.getElementById('main');
-  var tokenInput = document.getElementById('token');
-  var rows = document.getElementById('rows');
-  var table = document.getElementById('people');
-  var empty = document.getElementById('empty');
-  var invite = document.getElementById('invite');
-  var inviteLink = document.getElementById('invite-link');
-  var socket = null, reconnectTimer = null, opened = false, stopped = true;
-  var users = [];
+  var TOKEN_KEY = 'aai-admin-token';
+  var $ = function (id) { return document.getElementById(id); };
+  var statusEl = $('status'), gate = $('gate'), main = $('main'), list = $('people');
+  var socket = null, opened = false, stopped = false, reconnectTimer = null, toastTimer = null;
+  var users = [], freshId = null, googleReady = false;
+  var scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  var wsBase = scheme + '://' + location.host + '/ws?admin=1';
 
-  function say(text, bad) { statusEl.textContent = text; statusEl.className = bad ? 'bad' : ''; }
-  function getToken() { try { return sessionStorage.getItem(KEY) || ''; } catch (e) { return ''; } }
-  function setToken(v) { try { if (v) sessionStorage.setItem(KEY, v); else sessionStorage.removeItem(KEY); } catch (e) {} }
+  function say(text, kind) { statusEl.textContent = text; statusEl.className = 'status' + (kind ? ' ' + kind : ''); }
+  function toast(text, bad) {
+    var t = $('toast'); t.textContent = text; t.className = 'toast show' + (bad ? ' bad' : '');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.className = 'toast'; }, 2600);
+  }
+  function store(key, value) { try { if (value) sessionStorage.setItem(key, value); else sessionStorage.removeItem(key); } catch (e) {} }
+  function read(key) { try { return sessionStorage.getItem(key) || ''; } catch (e) { return ''; } }
 
-  function showLogin() {
+  // Emergency fallback: /admin?token=<owner token> still works (and scripts use it).
+  var urlToken = new URLSearchParams(location.search).get('token');
+  if (urlToken) { store(TOKEN_KEY, urlToken); history.replaceState(null, '', location.pathname); }
+
+  function showGate(note, bad) {
     stopped = true; clearTimeout(reconnectTimer);
-    mainSection.hidden = true; loginSection.hidden = false;
-    tokenInput.value = '';
+    main.hidden = true; $('who').hidden = true; gate.hidden = false;
+    say('Sign in to continue.');
+    $('gate-note').textContent = note || ''; $('gate-note').className = 'gate-note' + (bad ? ' bad' : '');
+    setupGoogle();
   }
 
-  function connect() {
+  /** Opens the admin socket. `extra` is '' (session cookie), '&token=…' or '&google=…'. */
+  function connect(extra, onRefused) {
     clearTimeout(reconnectTimer);
-    var token = getToken();
-    if (!token) { showLogin(); return; }
     stopped = false; opened = false;
     say('Connecting…');
-    var scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-    var s = new WebSocket(scheme + '://' + location.host + '/ws?admin=1&token=' + encodeURIComponent(token));
+    var s = new WebSocket(wsBase + extra);
     socket = s;
     s.onopen = function () {
-      opened = true;
-      loginSection.hidden = true; mainSection.hidden = false;
-      say('Connected.');
+      opened = true; gate.hidden = true; main.hidden = false; $('who').hidden = false;
+      say('Live', 'live');
       send({ type: 'admin_list' });
     };
     s.onmessage = function (event) {
-      var m;
-      try { m = JSON.parse(event.data); } catch (e) { return; }
-      if (m.type === 'admin_users') { users = m.users || []; render(); }
-      else if (m.type === 'admin_invite') showInvite(m);
-      else if (m.type === 'error') say(String(m.message || 'Something went wrong.'), true);
+      var m; try { m = JSON.parse(event.data); } catch (e) { return; }
+      if (m.type === 'admin_hello') { $('who-email').textContent = m.email || 'Owner token'; }
+      else if (m.type === 'admin_users') { users = m.users || []; render(); say('Live', 'live'); }
+      else if (m.type === 'admin_invite') { freshId = m.user_id; toast((m.name || 'Person') + ' added. Tap Copy link to share.'); }
+      else if (m.type === 'error') toast(String(m.message || 'Something went wrong.'), true);
     };
     s.onclose = function () {
       if (socket !== s) return;
-      if (!opened) {
-        // A refused handshake (401 or 403) only shows up as a close without opening.
-        setToken('');
-        showLogin();
-        say('That token was not accepted, or the server is not reachable.', true);
-        return;
-      }
+      if (!opened) { onRefused(); return; }  // a refused handshake closes without opening
       if (stopped) return;
-      say('Disconnected. Reconnecting…', true);
-      reconnectTimer = setTimeout(connect, 2000);
+      say('Disconnected. Reconnecting…', 'bad');
+      reconnectTimer = setTimeout(resume, 2000);
     };
+  }
+
+  function resume() {
+    var token = read(TOKEN_KEY);
+    if (token) {
+      connect('&token=' + encodeURIComponent(token), function () {
+        store(TOKEN_KEY, ''); showGate('That owner token was not accepted.', true);
+      });
+    } else {
+      connect('', function () { showGate(); });
+    }
   }
 
   function send(payload) {
     if (socket && socket.readyState === WebSocket.OPEN) { socket.send(JSON.stringify(payload)); return true; }
-    say('Not connected yet. Try again in a moment.', true);
+    toast('Not connected yet. Try again in a moment.', true);
     return false;
   }
 
-  function el(tag, text, attrs) {
+  // --- Google sign-in ------------------------------------------------------------------
+  function setupGoogle() {
+    if (googleReady) return;
+    var probe = new WebSocket(wsBase + '&config=1');
+    probe.onmessage = function (event) {
+      var m; try { m = JSON.parse(event.data); } catch (e) { return; }
+      if (m.type !== 'admin_config') return;
+      if (!m.google_client_id) {
+        $('gate-config').textContent = 'Google sign-in is not set up on the server yet.';
+        return;
+      }
+      loadGoogle(m.google_client_id);
+    };
+    probe.onerror = function () {
+      $('gate-config').textContent = 'The server is not reachable. Try again shortly.';
+    };
+  }
+
+  function loadGoogle(clientId) {
+    var script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.onload = function () {
+      googleReady = true;
+      google.accounts.id.initialize({ client_id: clientId, callback: onGoogle, ux_mode: 'popup', auto_select: false });
+      google.accounts.id.renderButton($('google-button'), {
+        theme: 'filled_black', size: 'large', shape: 'pill', text: 'signin_with',
+        width: Math.min(320, $('google-button').clientWidth || 320),
+      });
+    };
+    script.onerror = function () {
+      $('gate-config').textContent = 'Could not load Google sign-in. Check your connection.';
+    };
+    document.head.appendChild(script);
+  }
+
+  function onGoogle(response) {
+    $('gate-note').textContent = 'Checking your Google account…'; $('gate-note').className = 'gate-note';
+    connect('&google=' + encodeURIComponent(response.credential), function () {
+      showGate('This Google account is not the owner of this app.', true);
+    });
+  }
+
+  $('sign-out').addEventListener('click', function () {
+    store(TOKEN_KEY, '');
+    stopped = true;
+    send({ type: 'admin_sign_out' });
+    if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+    showGate('You are signed out.');
+  });
+
+  // --- rendering -----------------------------------------------------------------------
+  function el(tag, attrs, children) {
     var node = document.createElement(tag);
-    if (text != null) node.textContent = text;
-    if (attrs) for (var k in attrs) node.setAttribute(k, attrs[k]);
+    if (attrs) for (var k in attrs) {
+      if (k === 'text') node.textContent = attrs[k];
+      else if (k === 'class') node.className = attrs[k];
+      else node.setAttribute(k, attrs[k]);
+    }
+    (children || []).forEach(function (c) { if (c) node.appendChild(c); });
     return node;
   }
-
-  function ago(iso) {
-    if (!iso) return 'never';
-    var t = Date.parse(iso);
-    if (isNaN(t)) return 'unknown';
-    var sec = Math.max(0, Math.round((Date.now() - t) / 1000));
-    if (sec < 60) return 'just now';
-    if (sec < 3600) return Math.floor(sec / 60) + ' minutes ago';
-    if (sec < 86400) return Math.floor(sec / 3600) + ' hours ago';
-    return Math.floor(sec / 86400) + ' days ago';
+  function ago(seconds) {
+    if (!seconds) return 'never';
+    var sec = Math.max(0, Math.round(Date.now() / 1000 - Number(seconds)));
+    if (sec < 90) return 'just now';
+    if (sec < 3600) return Math.round(sec / 60) + ' min ago';
+    if (sec < 86400) return Math.round(sec / 3600) + ' h ago';
+    var days = Math.round(sec / 86400);
+    return days + (days === 1 ? ' day ago' : ' days ago');
   }
-
   function size(bytes) {
     var b = Number(bytes) || 0;
-    if (b < 1024 * 1024) return Math.max(0, Math.round(b / 1024)) + ' KB';
-    if (b < 1024 * 1024 * 1024) return (b / 1048576).toFixed(1) + ' MB';
+    if (b < 1048576) return Math.round(b / 1024) + ' KB';
+    if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
     return (b / 1073741824).toFixed(2) + ' GB';
   }
+  function initials(name) {
+    var parts = name.trim().split(/\s+/);
+    return ((parts[0] || '?')[0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+  }
 
-  function action(label, name, key, payload, danger, confirmText) {
-    var b = el('button', label, { type: 'button', 'aria-label': label + ': ' + name, 'data-key': key });
-    if (danger) b.className = 'danger';
-    b.addEventListener('click', function () {
-      if (confirmText && !window.confirm(confirmText)) return;
-      send(payload);
+  function copyText(text) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(text);
+    return new Promise(function (resolve, reject) {
+      var area = el('textarea', { readonly: '', style: 'position:fixed;opacity:0' });
+      area.value = text; document.body.appendChild(area); area.select();
+      try { document.execCommand('copy') ? resolve() : reject(); } catch (e) { reject(e); }
+      area.remove();
     });
+  }
+
+  function dangerButton(label, name, key, payload, question, small) {
+    var b = el('button', { type: 'button', class: 'btn-danger' + (small ? ' btn-small' : ''), text: label,
+      'aria-label': label + ': ' + name, 'data-key': key });
+    b.addEventListener('click', function () { if (window.confirm(question)) send(payload); });
     return b;
+  }
+
+  function card(u, index) {
+    var name = u.name || 'Unnamed';
+    var title = el('h3', { class: 'name', text: name });
+    if (u.is_owner) title.appendChild(el('span', { class: 'badge', text: 'Owner' }));
+    if (u.revoked) title.appendChild(el('span', { class: 'badge off', text: 'Revoked' }));
+    var seen = 0;
+    (u.devices || []).forEach(function (d) { if (d.last_seen > seen) seen = d.last_seen; });
+    var li = el('li', { class: 'person' + (u.is_owner ? ' owner' : '') + (u.revoked ? ' revoked' : '') + (u.id === freshId ? ' fresh' : ''),
+      'aria-label': name, style: '--i:' + index }, [
+      el('div', { class: 'top' }, [
+        el('div', { class: 'avatar', 'aria-hidden': 'true', text: initials(name) }),
+        el('div', null, [title, el('div', { class: 'seen',
+          text: 'Added ' + ago(u.created_at) + (seen ? ' · phone seen ' + ago(seen) : '') })]),
+      ]),
+      el('dl', { class: 'nums' }, [
+        el('div', null, [el('dt', { text: 'Today' }), el('dd', { text: String(u.answers_today || 0) })]),
+        el('div', null, [el('dt', { text: 'Total' }), el('dd', { text: String(u.answers_total || 0) })]),
+        el('div', null, [el('dt', { text: 'Photos' }), el('dd', { text: String(u.photos || 0) })]),
+        el('div', null, [el('dt', { text: 'Size' }), el('dd', { text: size(u.bytes) })]),
+      ]),
+    ]);
+    if (u.link) {
+      var url = location.origin + u.link;
+      var copy = el('button', { type: 'button', class: 'btn copy', 'aria-label': 'Copy link: ' + name, 'data-key': 'copy-' + u.id });
+      copy.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2.5"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copy link</span>';
+      copy.addEventListener('click', function () {
+        copyText(url).then(function () {
+          copy.classList.add('done'); copy.lastChild.textContent = 'Copied';
+          toast('Link for ' + name + ' copied. Anyone with it can open their app.');
+          setTimeout(function () { copy.classList.remove('done'); copy.lastChild.textContent = 'Copy link'; }, 1800);
+        }, function () { toast('Could not copy. Press and hold the link below to copy it.', true); });
+      });
+      li.appendChild(copy);
+      li.appendChild(el('span', { class: 'linkline', text: url, 'aria-hidden': 'true' }));
+    }
+    var devices = u.devices || [];
+    var more = el('details', { class: 'more' }, [
+      el('summary', { text: 'Phones (' + devices.filter(function (d) { return !d.revoked; }).length + ') and more' }),
+    ]);
+    if (!devices.length) more.appendChild(el('p', { class: 'none', text: 'No signed-in phones. Their personal link needs no phone sign-in.' }));
+    else {
+      var ul = el('ul', { class: 'devices' });
+      devices.forEach(function (d) {
+        var kind = d.role === 'camera' ? 'Camera phone' : 'Viewer phone';
+        ul.appendChild(el('li', null, [
+          el('div', { class: 'd' }, [el('b', { text: kind }), el('span', { text: (d.revoked ? 'Removed · ' : 'Seen ') + ago(d.last_seen) })]),
+          d.revoked ? null : dangerButton('Remove', kind.toLowerCase() + ' of ' + name, 'dev-' + d.id,
+            { type: 'admin_revoke_device', device_id: d.id }, 'Remove this phone? It is disconnected right away.', true),
+        ]));
+      });
+      more.appendChild(ul);
+    }
+    if (!u.is_owner) {
+      var row = el('div', { class: 'danger-row' });
+      if (!u.revoked) row.appendChild(dangerButton('Revoke person', name, 'rev-' + u.id, { type: 'admin_revoke_user', user_id: u.id },
+        'Revoke ' + name + '? Their link and phones stop working right away. Their data is kept.'));
+      row.appendChild(dangerButton('Delete person and data', name, 'del-' + u.id, { type: 'admin_delete_user', user_id: u.id },
+        'Delete ' + name + ' and all their photos and chats? This cannot be undone.'));
+      more.appendChild(row);
+    }
+    li.appendChild(more);
+    return li;
   }
 
   function render() {
     var active = document.activeElement;
     var focusKey = active && active.getAttribute ? active.getAttribute('data-key') : null;
-    rows.textContent = '';
-    empty.hidden = users.length > 0;
-    table.hidden = users.length === 0;
-    users.forEach(function (u) {
-      var name = u.name || 'Unnamed';
-      var tr = el('tr');
-      var nameCell = el('th', name + (u.is_owner ? ' (owner)' : '') + (u.revoked ? ' (revoked)' : ''), { scope: 'row' });
-      tr.appendChild(nameCell);
-      var seen = 0;
-      (u.devices || []).forEach(function (d) { if (d.last_seen && (!seen || Date.parse(d.last_seen) > seen)) seen = Date.parse(d.last_seen); });
-      tr.appendChild(el('td', seen ? ago(new Date(seen).toISOString()) : 'never'));
-      var devCell = el('td');
-      if (!(u.devices || []).length) devCell.textContent = 'No phones';
-      else {
-        var ul = el('ul', null, { 'class': 'devices' });
-        u.devices.forEach(function (d) {
-          var li = el('li', (d.role === 'camera' ? 'Camera phone' : 'Viewer phone') + ', last seen ' + ago(d.last_seen) + (d.revoked ? ', revoked' : '') + ' ');
-          if (!d.revoked) li.appendChild(action('Revoke', (d.role === 'camera' ? 'camera phone' : 'viewer phone') + ' of ' + name, 'dev-' + d.id,
-            { type: 'admin_revoke_device', device_id: d.id }, true,
-            'Revoke this phone? It will be disconnected right away.'));
-          ul.appendChild(li);
-        });
-        devCell.appendChild(ul);
-      }
-      tr.appendChild(devCell);
-      tr.appendChild(el('td', (u.answers_today || 0) + ' / ' + (u.answers_total || 0)));
-      tr.appendChild(el('td', String(u.photos || 0)));
-      tr.appendChild(el('td', size(u.bytes)));
-      var act = el('td');
-      act.appendChild(action('New personal link', name, 'inv-' + u.id, { type: 'admin_new_invite', user_id: u.id }, false));
-      if (!u.is_owner) {
-        if (!u.revoked) act.appendChild(action('Revoke person', name, 'rev-' + u.id, { type: 'admin_revoke_user', user_id: u.id }, true,
-          'Revoke ' + name + '? All their phones are disconnected. Their data is kept.'));
-        act.appendChild(action('Delete person and data', name, 'del-' + u.id, { type: 'admin_delete_user', user_id: u.id }, true,
-          'Delete ' + name + ' and all their photos and chats? This cannot be undone.'));
-      }
-      tr.appendChild(act);
-      rows.appendChild(tr);
+    var open = {};
+    list.querySelectorAll('details[open]').forEach(function (d) { open[d.parentNode.getAttribute('data-id')] = true; });
+    list.textContent = '';
+    var people = users.filter(function (u) { return !u.is_owner; }).length;
+    var today = 0, photos = 0, bytes = 0;
+    users.forEach(function (u, i) {
+      today += u.answers_today || 0; photos += u.photos || 0; bytes += u.bytes || 0;
+      var node = card(u, i); node.setAttribute('data-id', u.id);
+      if (open[u.id]) node.querySelector('details').open = true;
+      list.appendChild(node);
     });
+    $('sum-people').textContent = String(people);
+    $('sum-today').textContent = String(today);
+    $('sum-photos').textContent = String(photos);
+    $('sum-size').textContent = size(bytes);
+    $('people-count').textContent = users.length + (users.length === 1 ? ' account' : ' accounts');
+    $('empty').hidden = people > 0;
     if (focusKey) {
-      var again = rows.querySelector('[data-key="' + focusKey.replace(/"/g, '') + '"]');
+      var again = list.querySelector('[data-key="' + focusKey.replace(/"/g, '') + '"]');
       if (again) again.focus();
+    }
+    if (freshId) {
+      var fresh = list.querySelector('[data-id="' + freshId + '"]');
+      if (fresh && fresh.scrollIntoView) fresh.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      freshId = null;
     }
   }
 
-  function showInvite(m) {
-    document.getElementById('invite-h').textContent = 'Personal link for ' + (m.name || 'this person');
-    inviteLink.value = location.origin + String(m.path || '');
-    invite.hidden = false;
-    say('Invite link ready for ' + (m.name || 'this person') + '.');
-    inviteLink.focus();
-    inviteLink.select();
-  }
-
-  document.getElementById('login-form').addEventListener('submit', function (e) {
+  $('add-form').addEventListener('submit', function (e) {
     e.preventDefault();
-    var v = tokenInput.value.trim();
-    if (!v) { say('Enter the owner token.', true); tokenInput.focus(); return; }
-    setToken(v); tokenInput.value = '';
-    connect();
-  });
-  document.getElementById('add-form').addEventListener('submit', function (e) {
-    e.preventDefault();
-    var input = document.getElementById('person-name');
-    var name = input.value.trim();
-    if (!name) { say('Type a name first.', true); input.focus(); return; }
-    if (send({ type: 'admin_create_user', name: name })) { input.value = ''; say('Adding ' + name + '…'); }
-  });
-  document.getElementById('copy-invite').addEventListener('click', function () {
-    var text = inviteLink.value;
-    function done(ok) { say(ok ? 'Personal link copied.' : 'Could not copy. Select the link and copy it by hand.', !ok); }
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
-    else { inviteLink.select(); try { done(document.execCommand('copy')); } catch (e) { done(false); } }
+    var input = $('person-name'), name = input.value.trim();
+    if (!name) { toast('Type a name first.', true); input.focus(); return; }
+    if (send({ type: 'admin_create_user', name: name })) { input.value = ''; say('Adding ' + name + '…', 'live'); }
   });
 
-  if (getToken()) connect(); else { showLogin(); say('Enter the owner token to continue.'); }
+  resume();
 })();
 </script></body></html>
